@@ -84,6 +84,27 @@ object Net {
         }
     }
 
+    /**
+     * Like [provider], but the answer is saved straight to a file and the file is returned, so a
+     * huge film list never has to sit in memory as one block of text.
+     */
+    fun providerFile(key: String, ttlMs: Long, download: (File) -> Unit): File {
+        val dir = cacheDir ?: return File.createTempFile("p_", null).also(download)
+        val file = File(dir, "p_" + hash(key))
+        if (file.exists() && file.length() > 2 && System.currentTimeMillis() - file.lastModified() < ttlMs) return file
+        val part = File(dir, file.name + ".part")
+        return try {
+            download(part)
+            if (part.length() > 2) {
+                file.delete()
+                if (part.renameTo(file)) file else part
+            } else part
+        } catch (e: Exception) {
+            part.delete()
+            if (file.exists() && file.length() > 2) file else throw e
+        }
+    }
+
     /** A file of the app's own in the cache folder. */
     fun file(name: String): File? = cacheDir?.let { File(it, name) }
 

@@ -1,7 +1,10 @@
 package com.cleantv.app
 
+import android.util.JsonReader
+import android.util.JsonToken
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -50,6 +53,7 @@ class XtreamApi(serverInput: String, private val username: String, private val p
                 "Your provider's server took too long to answer. It may be busy or down, or blocking your VPN. " +
                     "Try again in a few minutes, or with the VPN off."
             is java.net.ConnectException -> "Couldn't connect to the server – check the address and port"
+            is OutOfMemoryError -> "Your library is too big for this box's memory. Restart the box and try again."
             else -> "Couldn't reach the server (${e.javaClass.simpleName}${e.message?.let { ": $it" } ?: ""})"
         }
     }
@@ -92,19 +96,46 @@ class XtreamApi(serverInput: String, private val username: String, private val p
         fun leave() = slots.release()
     }
 
-    private fun fetch(url: String, connectMs: Int, readMs: Int): String {
+    private fun open(url: String, connectMs: Int, readMs: Int): HttpURLConnection {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = connectMs
         conn.readTimeout = readMs
         conn.instanceFollowRedirects = true
         conn.setRequestProperty("User-Agent", USER_AGENT)
-        try {
-            val code = conn.responseCode
+        val code = try {
+            conn.responseCode
+        } catch (e: Exception) {
+            conn.disconnect(); throw e
+        }
+        if (code !in 200..299) {
+            conn.disconnect()
             if (code == 401 || code == 403) throw ApiException("Server refused the login (error $code)")
-            if (code !in 200..299) throw ApiException("Server replied with error $code")
+            throw ApiException("Server replied with error $code")
+        }
+        return conn
+    }
+
+    private fun fetch(url: String, connectMs: Int, readMs: Int): String {
+        val conn = open(url, connectMs, readMs)
+        try {
             return conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
             conn.disconnect()
+        }
+    }
+
+    /** Saves the answer straight to [to], a little at a time. */
+    private fun download(url: String, to: File) {
+        Gate.enter()
+        try {
+            val conn = open(url, 20_000, 90_000)
+            try {
+                conn.inputStream.use { input -> to.outputStream().use { input.copyTo(it, 64 * 1024) } }
+            } finally {
+                conn.disconnect()
+            }
+        } finally {
+            Gate.leave()
         }
     }
 
@@ -131,35 +162,80 @@ class XtreamApi(serverInput: String, private val username: String, private val p
         }
     }
 
-    private fun getArray(action: String): JSONArray {
+    /** One entry of a provider list: its plain values as text, lists of text as lists. */
+    private class Row(private val values: HashMap<String, Any>) {
+        operator fun get(key: String): Any? = values[key]
+        fun str(key: String): String = values[key] as? String ?: ""
+        fun int(key: String, default: Int): Int = str(key).trim().let { it.toIntOrNull() ?: it.toDoubleOrNull()?.toInt() } ?: default
+    }
+
+    /**
+     * Reads a provider list one entry at a time, straight from the saved file. Big providers send
+     * tens of thousands of films: reading the whole answer at once ran small boxes out of memory.
+     */
+    private fun eachRow(action: String, block: (Row, Int) -> Unit) {
         val url = apiUrl(action)
         // Live channel names carry today's events, so that list is kept for 30 minutes, the rest 12 hours.
         val ttl = if (action == "get_live_streams") 30 * Net.MINUTE else 12 * Net.HOUR
-        val body = Net.provider(url, ttl) { get(url) }.trim()
-        return if (body.startsWith("[")) JSONArray(body) else JSONArray()
+        val file = Net.providerFile(url, ttl) { download(url, it) }
+        if (file.length() < 2) return
+        // Films and series download side by side but are read one at a time, to keep memory low.
+        synchronized(ReadLock) { readRows(file, block) }
+    }
+
+    private object ReadLock
+
+    private fun readRows(file: File, block: (Row, Int) -> Unit) {
+        JsonReader(file.inputStream().buffered(64 * 1024).reader(Charsets.UTF_8)).use { r ->
+            r.isLenient = true
+            if (r.peek() != JsonToken.BEGIN_ARRAY) return
+            r.beginArray()
+            var i = 0
+            while (r.hasNext()) {
+                if (r.peek() != JsonToken.BEGIN_OBJECT) {
+                    r.skipValue(); i++; continue
+                }
+                val values = HashMap<String, Any>(32)
+                r.beginObject()
+                while (r.hasNext()) {
+                    val name = r.nextName()
+                    when (r.peek()) {
+                        JsonToken.STRING, JsonToken.NUMBER -> values[name] = r.nextString()
+                        JsonToken.BOOLEAN -> values[name] = r.nextBoolean().toString()
+                        JsonToken.BEGIN_ARRAY -> {
+                            val list = ArrayList<String>()
+                            r.beginArray()
+                            while (r.hasNext()) {
+                                if (r.peek() == JsonToken.STRING || r.peek() == JsonToken.NUMBER) list += r.nextString() else r.skipValue()
+                            }
+                            r.endArray()
+                            values[name] = list
+                        }
+                        else -> r.skipValue()
+                    }
+                }
+                r.endObject()
+                block(Row(values), i)
+                i++
+            }
+        }
     }
 
     fun forgetLiveList() = Net.forgetProvider(apiUrl("get_live_streams"))
 
     fun categories(): List<Category> {
-        val arr = getArray("get_live_categories")
-        val out = ArrayList<Category>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            out += Category(o.optString("category_id"), o.optString("category_name"))
-        }
+        val out = ArrayList<Category>()
+        eachRow("get_live_categories") { o, _ -> out += Category(o.str("category_id"), o.str("category_name")) }
         return out
     }
 
     fun streams(): List<Stream> {
-        val arr = getArray("get_live_streams")
-        val out = ArrayList<Stream>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val id = o.optInt("stream_id", -1)
-            if (id < 0) continue
-            val icon = o.optString("stream_icon", "").takeIf { it.startsWith("http") }
-            out += Stream(id, o.optString("name"), o.optString("category_id"), icon, i)
+        val out = ArrayList<Stream>()
+        eachRow("get_live_streams") { o, i ->
+            val id = o.int("stream_id", -1)
+            if (id < 0) return@eachRow
+            val icon = o.str("stream_icon").takeIf { it.startsWith("http") }
+            out += Stream(id, o.str("name"), o.str("category_id"), icon, i)
         }
         return out
     }
@@ -167,26 +243,20 @@ class XtreamApi(serverInput: String, private val username: String, private val p
     // ---------- TV shows ----------
 
     fun seriesCategories(): List<Category> {
-        val arr = getArray("get_series_categories")
-        val out = ArrayList<Category>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            out += Category(o.optString("category_id"), o.optString("category_name"))
-        }
+        val out = ArrayList<Category>()
+        eachRow("get_series_categories") { o, _ -> out += Category(o.str("category_id"), o.str("category_name")) }
         return out
     }
 
     fun series(meta: MutableMap<Int, RawMeta>? = null): List<SeriesItem> {
-        val arr = getArray("get_series")
-        val out = ArrayList<SeriesItem>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val id = o.optInt("series_id", -1)
-            if (id < 0) continue
-            val cover = o.optString("cover", "").takeIf { it.startsWith("http") }
-            val tmdb = o.optString("tmdb", "").ifBlank { o.optString("tmdb_id", "") }
-            out += SeriesItem(id, o.optString("name"), o.optString("category_id"), cover, i, tmdb)
-            meta?.put(id, rawMeta(o))
+        val out = ArrayList<SeriesItem>()
+        eachRow("get_series") { o, i ->
+            val id = o.int("series_id", -1)
+            if (id < 0) return@eachRow
+            val cover = o.str("cover").takeIf { it.startsWith("http") }
+            val tmdb = o.str("tmdb").ifBlank { o.str("tmdb_id") }
+            out += SeriesItem(id, o.str("name"), o.str("category_id"), cover, i, tmdb)
+            meta?.put(id, rawMeta(o::get))
         }
         return out
     }
@@ -194,27 +264,21 @@ class XtreamApi(serverInput: String, private val username: String, private val p
     // ---------- Movies ----------
 
     fun vodCategories(): List<Category> {
-        val arr = getArray("get_vod_categories")
-        val out = ArrayList<Category>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            out += Category(o.optString("category_id"), o.optString("category_name"))
-        }
+        val out = ArrayList<Category>()
+        eachRow("get_vod_categories") { o, _ -> out += Category(o.str("category_id"), o.str("category_name")) }
         return out
     }
 
     /** Movies, shaped like series items so the same duplicate merging can be used. */
     fun vodStreams(meta: MutableMap<Int, RawMeta>): List<SeriesItem> {
-        val arr = getArray("get_vod_streams")
-        val out = ArrayList<SeriesItem>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val id = o.optInt("stream_id", -1)
-            if (id < 0) continue
-            val icon = o.optString("stream_icon", "").takeIf { it.startsWith("http") }
-            val tmdb = o.optString("tmdb", "").ifBlank { o.optString("tmdb_id", "") }
-            out += SeriesItem(id, o.optString("name"), o.optString("category_id"), icon, i, tmdb)
-            meta[id] = rawMeta(o)
+        val out = ArrayList<SeriesItem>()
+        eachRow("get_vod_streams") { o, i ->
+            val id = o.int("stream_id", -1)
+            if (id < 0) return@eachRow
+            val icon = o.str("stream_icon").takeIf { it.startsWith("http") }
+            val tmdb = o.str("tmdb").ifBlank { o.str("tmdb_id") }
+            out += SeriesItem(id, o.str("name"), o.str("category_id"), icon, i, tmdb)
+            meta[id] = rawMeta(o::get)
         }
         return out
     }
@@ -289,12 +353,21 @@ class XtreamApi(serverInput: String, private val username: String, private val p
         return out
     }
 
-    private fun rawMeta(o: JSONObject): RawMeta {
+    private fun rawMeta(o: JSONObject): RawMeta = rawMeta { key ->
+        when (val v = o.opt(key)) {
+            null, JSONObject.NULL -> null
+            is JSONArray -> (0 until v.length()).map { v.optString(it) }
+            else -> v.toString()
+        }
+    }
+
+    /** [get] gives a value as text, a list of text, or null. */
+    private fun rawMeta(get: (String) -> Any?): RawMeta {
         fun str(vararg keys: String): String? = keys.asSequence()
-            .map { o.optString(it, "").trim() }
+            .map { (get(it) as? String)?.trim().orEmpty() }
             .firstOrNull { it.isNotEmpty() && it != "null" && it != "0" }
-        fun url(key: String): String? = when (val v = o.opt(key)) {
-            is JSONArray -> (0 until v.length()).map { v.optString(it) }.firstOrNull { it.startsWith("http") }
+        fun url(key: String): String? = when (val v = get(key)) {
+            is List<*> -> v.firstOrNull { (it as? String)?.startsWith("http") == true } as String?
             is String -> v.takeIf { it.startsWith("http") }
             else -> null
         }
