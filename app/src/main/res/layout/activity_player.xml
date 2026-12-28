@@ -31,7 +31,7 @@
         <TextView
             android:id="@+id/tuningName"
             android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_marginTop="14dp" android:fontFamily="sans-serif-black"
+            android:layout_marginTop="14dp" android:fontFamily="sans-serif" android:textStyle="bold"
             android:textColor="@color/text" android:textSize="22sp" />
 
         <ProgressBar
@@ -87,14 +87,14 @@
                 <TextView
                     android:id="@+id/overlayName"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:ellipsize="end" android:fontFamily="sans-serif-black" android:singleLine="true"
+                    android:ellipsize="end" android:fontFamily="sans-serif" android:textStyle="bold" android:singleLine="true"
                     android:textColor="@color/text" android:textSize="24sp" />
 
                 <TextView
                     android:id="@+id/overlayQuality"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:ellipsize="end" android:fontFamily="sans-serif-medium" android:singleLine="true"
-                    android:textColor="@color/accent" android:textSize="13sp" />
+                    android:textColor="@color/muted" android:textSize="13sp" />
             </LinearLayout>
 
             <TextView
@@ -156,7 +156,7 @@
         <TextView
             android:id="@+id/listTitle"
             android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp" android:fontFamily="sans-serif-black"
+            android:layout_marginBottom="12dp" android:fontFamily="sans-serif" android:textStyle="bold"
             android:textColor="@color/text" android:textSize="20sp" />
 
         <androidx.recyclerview.widget.RecyclerView

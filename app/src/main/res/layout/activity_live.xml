@@ -19,7 +19,7 @@
 
             <TextView
                 android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-black"
+                android:fontFamily="sans-serif" android:textStyle="bold"
                 android:text="Live TV" android:textColor="@color/text" android:textSize="26sp" />
 
             <!-- Only on the very first launch, before there's a saved channel list. -->
@@ -115,13 +115,13 @@
             android:id="@+id/previewName"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="12dp" android:ellipsize="end" android:singleLine="true"
-            android:fontFamily="sans-serif-black" android:textColor="@color/text" android:textSize="19sp" />
+            android:fontFamily="sans-serif" android:textStyle="bold" android:textColor="@color/text" android:textSize="19sp" />
 
         <TextView
             android:id="@+id/previewQuality"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:singleLine="true" android:ellipsize="end"
-            android:fontFamily="sans-serif-medium" android:textColor="@color/accent" android:textSize="12sp" />
+            android:fontFamily="sans-serif-medium" android:textColor="@color/muted" android:textSize="12sp" />
 
         <TextView
             android:id="@+id/previewNow"

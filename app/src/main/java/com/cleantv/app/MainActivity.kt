@@ -185,6 +185,16 @@ class MainActivity : AppCompatActivity(), CardHost {
 
     private fun buildRail() {
         val inflater = LayoutInflater.from(this)
+        // The Clean TV mark, plain white, at the top of the menu.
+        rail.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_mark)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            val size = Motion.dp(rail, 28f)
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                bottomMargin = Motion.dp(rail, 40f)
+            }
+        })
         for (item in nav) {
             val v = inflater.inflate(R.layout.item_nav, rail, false)
             v.findViewById<ImageView>(R.id.navIcon).setImageResource(item.icon)

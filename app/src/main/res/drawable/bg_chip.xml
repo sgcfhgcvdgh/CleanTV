@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Plain text, no box. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="#33F5F5F1" />
-    <corners android:radius="4dp" />
+    <solid android:color="#00000000" />
 </shape>

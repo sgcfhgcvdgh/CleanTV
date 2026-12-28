@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A channel picked up for moving: ember fill and a thick ember border, unmistakable on a TV. -->
+<!-- A channel picked up for moving: an orange outline. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="#40FF5A36" />
-    <stroke android:width="3dp" android:color="@color/accent" />
-    <corners android:radius="8dp" />
+    <solid android:color="#1C1D21" />
+    <stroke android:width="2dp" android:color="@color/accent" />
+    <corners android:radius="6dp" />
 </shape>

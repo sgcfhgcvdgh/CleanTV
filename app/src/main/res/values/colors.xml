@@ -1,15 +1,15 @@
 <resources>
-    <!-- Cinema palette: near-black grounds, warm ember accent. -->
-    <color name="bg">#08090B</color>
-    <color name="panel">#121418</color>
-    <color name="card">#1A1D23</color>
-    <color name="card_hi">#262A32</color>
-    <color name="accent">#FF5A36</color>
-    <color name="text">#F5F5F1</color>
-    <color name="muted">#A3A7AE</color>
-    <color name="faint">#6B7079</color>
-    <color name="live">#E53935</color>
-    <color name="gold">#F5C451</color>
-    <color name="fresh">#3DBE6B</color>
-    <color name="tomato">#FA320A</color>
+    <!-- Plain and flat: near-black ground, neutral greys. Colour comes from the artwork. -->
+    <color name="bg">#0B0B0C</color>
+    <color name="panel">#141518</color>
+    <color name="card">#1C1D21</color>
+    <color name="card_hi">#2A2B2F</color>
+    <color name="accent">#E8542F</color>
+    <color name="text">#F2F2F0</color>
+    <color name="muted">#A9ACB2</color>
+    <color name="faint">#6E7178</color>
+    <color name="live">#D93636</color>
+    <color name="gold">#E8B84A</color>
+    <color name="fresh">#46C37B</color>
+    <color name="tomato">#E8542F</color>
 </resources>

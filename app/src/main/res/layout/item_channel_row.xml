@@ -40,7 +40,7 @@
                 android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:layout_marginStart="8dp" android:ellipsize="end" android:singleLine="true"
                 android:fontFamily="sans-serif-medium" android:maxWidth="110dp"
-                android:textColor="@color/accent" android:textSize="10sp" />
+                android:textColor="@color/muted" android:textSize="10sp" />
         </LinearLayout>
 
         <!-- Shown while the channel is picked up for moving. -->

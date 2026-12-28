@@ -8,7 +8,7 @@
     <TextView
         android:id="@+id/number"
         android:layout_width="56dp" android:layout_height="wrap_content"
-        android:textColor="@color/accent" android:textSize="16sp" android:textStyle="bold" />
+        android:textColor="@color/muted" android:textSize="16sp" android:textStyle="bold" />
 
     <TextView
         android:id="@+id/title"

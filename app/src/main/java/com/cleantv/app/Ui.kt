@@ -206,7 +206,7 @@ class CardAdapter(private val host: CardHost, private val style: RowStyle) : Rec
         }
         h.itemView.setOnLongClickListener { host.onCardLongClicked(card); true }
         h.itemView.setOnFocusChangeListener { v, has ->
-            Motion.focus(v, has, if (card is Card.TitleCard && style == RowStyle.POSTER) 1.12f else 1.07f)
+            Motion.focus(v, has, if (card is Card.TitleCard && style == RowStyle.POSTER) 1.06f else 1.04f)
             if (has) host.onCardFocused(card)
         }
         h.itemView.contentDescription = when (card) {
@@ -293,11 +293,11 @@ class CardAdapter(private val host: CardHost, private val style: RowStyle) : Rec
         }
         h.watch?.text = when {
             g.state == GameState.FINISHED -> "Full time"
-            c.watchable -> "▶  On your channels"
+            c.watchable -> "On your channels"
             g.broadcasts.isNotEmpty() -> g.broadcasts.take(3).joinToString(" · ")
             else -> "Find a channel"
         }
-        h.watch?.setTextColor(ContextCompat.getColor(h.itemView.context, if (c.watchable && g.state != GameState.FINISHED) R.color.accent else R.color.muted))
+        h.watch?.setTextColor(ContextCompat.getColor(h.itemView.context, if (c.watchable && g.state != GameState.FINISHED) R.color.muted else R.color.faint))
     }
 }
 

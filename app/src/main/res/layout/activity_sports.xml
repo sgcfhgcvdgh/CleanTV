@@ -4,10 +4,6 @@
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@color/bg" android:clipChildren="false">
 
-    <View
-        android:layout_width="match_parent" android:layout_height="match_parent"
-        android:background="@drawable/bg_sports_glow" />
-
     <LinearLayout
         android:layout_width="match_parent" android:layout_height="match_parent"
         android:clipChildren="false" android:clipToPadding="false"
@@ -20,7 +16,7 @@
 
             <TextView
                 android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-black" android:text="Sports"
+                android:fontFamily="sans-serif" android:textStyle="bold" android:text="Sports"
                 android:textColor="@color/text" android:textSize="30sp" />
 
             <TextView
@@ -58,14 +54,14 @@
                 <TextView
                     android:id="@+id/heroKicker"
                     android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium" android:letterSpacing="0.16"
-                    android:textAllCaps="true" android:textColor="@color/accent" android:textSize="12sp" />
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="@color/muted" android:textSize="12sp" />
 
                 <TextView
                     android:id="@+id/heroTitle"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:layout_marginTop="2dp" android:ellipsize="end" android:singleLine="true"
-                    android:fontFamily="sans-serif-black" android:textColor="@color/text" android:textSize="30sp" />
+                    android:fontFamily="sans-serif" android:textStyle="bold" android:textColor="@color/text" android:textSize="28sp" />
 
                 <TextView
                     android:id="@+id/heroDetail"

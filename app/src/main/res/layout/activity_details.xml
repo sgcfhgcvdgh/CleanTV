@@ -46,15 +46,15 @@
                 <TextView
                     android:id="@+id/kicker"
                     android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium" android:letterSpacing="0.18"
-                    android:textAllCaps="true" android:textColor="@color/accent" android:textSize="12sp" />
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="@color/muted" android:textSize="12sp" />
 
                 <TextView
                     android:id="@+id/title"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:layout_marginTop="4dp" android:ellipsize="end" android:maxLines="2"
-                    android:fontFamily="sans-serif-black" android:lineSpacingMultiplier="0.92"
-                    android:textColor="@color/text" android:textSize="42sp" />
+                    android:fontFamily="sans-serif" android:textStyle="bold" android:lineSpacingMultiplier="0.92"
+                    android:textColor="@color/text" android:textSize="38sp" />
 
                 <LinearLayout
                     android:id="@+id/metaRow"
