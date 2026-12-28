@@ -35,6 +35,8 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
     companion object {
         const val EXTRA_KEY = "key"
         const val EXTRA_LIST = "list"
+        /** Opened from the Live TV preview: take its player over, and hand it back on Back. */
+        const val EXTRA_FROM_LIVE = "fromLive"
 
         private const val FROZEN_MS = 6_000L
         private const val STALLED_MS = 15_000L
@@ -159,9 +161,14 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
 
     override fun onStart() {
         super.onStart()
-        if (engine == null) createEngine()
-        engine?.start()
-        current?.let { playVariant(it, announce = false, tune = true) }
+        val handed = if (engine == null) EngineHandoff.take(group?.key) else null
+        if (handed != null) {
+            adopt(handed)
+        } else {
+            if (engine == null) createEngine()
+            engine?.start()
+            current?.let { playVariant(it, announce = false, tune = true) }
+        }
         handler.postDelayed(watchdog, 2_000)
     }
 
@@ -176,6 +183,37 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
         handler.removeCallbacksAndMessages(null)
         dialog?.dismiss()
         super.onDestroy()
+    }
+
+    /** Takes over the Live TV preview's player as it is: already playing, nothing to reload. */
+    private fun adopt(t: EngineHandoff.Taken) {
+        val e = t.engine
+        engine = e
+        engineType = if (e is VlcEngine) LiveEngine.VLC else LiveEngine.EXO
+        e.listener = this
+        if (e is VlcEngine) { playerView.visibility = View.GONE; e.moveTo(vlcLayout) } else { vlcLayout.visibility = View.GONE; e.moveTo(playerView) }
+        e.setAspect(prefs.aspect)
+        hls = t.hls
+        order.firstOrNull { it.stream.id == t.streamId }?.let { current = it }
+        resetWatchdog()
+        reachedReady = e.isReady
+        if (reachedReady) readySince = SystemClock.elapsedRealtime()
+        tuning.visibility = View.GONE
+        loading.visibility = if (e.isBuffering) View.VISIBLE else View.GONE
+        updateOverlay()
+    }
+
+    override fun onPause() {
+        // Back to the Live TV list: hand the player back to the preview, still playing.
+        val e = engine
+        val g = group
+        val v = current
+        if (isFinishing && intent.getBooleanExtra(EXTRA_FROM_LIVE, false) && e != null && g != null && v != null) {
+            handler.removeCallbacks(watchdog)
+            EngineHandoff.give(e, g.key, v.stream.id, hls)
+            engine = null
+        }
+        super.onPause()
     }
 
     private fun createEngine() {

@@ -31,6 +31,39 @@ import org.videolan.libvlc.util.VLCVideoLayout
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
+/**
+ * Hands a running player from one screen to another (Live TV preview <-> full screen), so the
+ * channel keeps playing instead of loading again.
+ */
+object EngineHandoff {
+    private var engine: LiveEngine? = null
+    private var channelKey: String? = null
+    private var streamId: Int = -1
+    private var hls = false
+
+    fun give(e: LiveEngine, channel: String, stream: Int, isHls: Boolean) {
+        engine?.takeIf { it !== e }?.release()
+        engine = e; channelKey = channel; streamId = stream; hls = isHls
+    }
+
+    /** The waiting player if it's playing [channel] (any channel when null), else null. */
+    fun take(channel: String?): Taken? {
+        val e = engine ?: return null
+        if (channel != null && channel != channelKey) return null
+        val t = Taken(e, channelKey ?: return null, streamId, hls)
+        engine = null; channelKey = null
+        return t
+    }
+
+    /** Nobody took it: let it go. */
+    fun drop() {
+        engine?.release()
+        engine = null; channelKey = null
+    }
+
+    class Taken(val engine: LiveEngine, val channelKey: String, val streamId: Int, val hls: Boolean)
+}
+
 /** An audio or subtitle track a player engine offers. */
 class EngineTrack(val key: Any, val label: String, val selected: Boolean)
 
@@ -48,6 +81,13 @@ interface LiveEngine {
     }
 
     val name: String
+    /** Who hears about ready/buffering/errors; changes when another screen takes the player over. */
+    var listener: Listener
+    /**
+     * Moves the picture to another screen's video view (a VLCVideoLayout for VLC, a PlayerView
+     * for ExoPlayer) without stopping playback: no reconnect, no re-buffering.
+     */
+    fun moveTo(view: View)
     fun start()
     /** [live]: an IPTV channel (TS or HLS); otherwise a film or episode file, started at [startMs]. */
     fun play(url: String, hls: Boolean, live: Boolean = true, startMs: Long = 0L)
@@ -88,7 +128,7 @@ interface LiveEngine {
 // VLC
 // ======================================================================
 
-class VlcEngine(context: Context, private val layout: VLCVideoLayout, private val listener: LiveEngine.Listener) : LiveEngine {
+class VlcEngine(context: Context, private var layout: VLCVideoLayout, override var listener: LiveEngine.Listener) : LiveEngine {
 
     override val name = "VLC"
 
@@ -142,6 +182,15 @@ class VlcEngine(context: Context, private val layout: VLCVideoLayout, private va
             attached = true
         }
         layout.visibility = View.VISIBLE
+    }
+
+    override fun moveTo(view: View) {
+        val target = view as? VLCVideoLayout ?: return
+        if (target === layout) return
+        if (attached) player.detachViews()
+        attached = false
+        layout = target
+        start()
     }
 
     private var paused = false
@@ -277,7 +326,7 @@ class VlcEngine(context: Context, private val layout: VLCVideoLayout, private va
 // ======================================================================
 
 @OptIn(UnstableApi::class)
-class ExoEngine(context: Context, private val view: PlayerView, private val listener: LiveEngine.Listener) : LiveEngine {
+class ExoEngine(context: Context, private var view: PlayerView, override var listener: LiveEngine.Listener) : LiveEngine {
 
     override val name = "ExoPlayer"
 
@@ -329,6 +378,15 @@ class ExoEngine(context: Context, private val view: PlayerView, private val list
 
     override fun start() {
         view.visibility = View.VISIBLE
+    }
+
+    override fun moveTo(view: View) {
+        val target = view as? PlayerView ?: return
+        if (target === this.view) return
+        // Media3 moves the video surface across without interrupting playback.
+        PlayerView.switchTargetView(player, this.view, target)
+        this.view = target
+        start()
     }
 
     override fun play(url: String, hls: Boolean, live: Boolean, startMs: Long) {

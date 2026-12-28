@@ -57,6 +57,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
     private lateinit var previewNext: TextView
     private var engine: LiveEngine? = null
     private var previewKey: String? = null
+    private var previewStream = -1
 
     // Moving a channel
     private var picked: String? = null
@@ -141,12 +142,37 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
 
     override fun onStart() {
         super.onStart()
-        // Back from full screen: the preview carries on with that channel, and focus is on it.
+        // Back from full screen: the same player carries on in the preview (no reload), on the
+        // channel you were last watching, with focus on it.
+        val back = EngineHandoff.take(null)
+        if (back != null) {
+            adoptPreview(back)
+            return
+        }
         val key = previewKey
         if (key != null) {
             Library.channel(key)?.let { startPreview(it) }
             focusChannel(key)
         }
+    }
+
+    private fun adoptPreview(t: EngineHandoff.Taken) {
+        releasePreview()
+        val e = t.engine
+        engine = e
+        e.listener = this
+        if (e is VlcEngine) { previewExo.visibility = View.GONE; e.moveTo(previewVlc) } else { previewVlc.visibility = View.GONE; e.moveTo(previewExo) }
+        e.setAspect(0)
+        previewKey = t.channelKey
+        previewStream = t.streamId
+        chanAdapter.playingKey = t.channelKey
+        previewEmpty.visibility = View.GONE
+        previewLoading.visibility = if (e.isReady) View.GONE else View.VISIBLE
+        Library.channel(t.channelKey)?.let { g ->
+            previewName.text = g.name
+            showPreviewGuide(g)
+        }
+        focusChannel(t.channelKey)
     }
 
     override fun onStop() {
@@ -342,6 +368,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         previewEmpty.visibility = View.GONE
         previewLoading.visibility = View.VISIBLE
         val v = ChannelGrouper.playOrder(g, prefs.defaultQuality).firstOrNull() ?: g.variants.firstOrNull() ?: return
+        previewStream = v.stream.id
         engine?.play(api.streamUrl(v.stream.id, prefs.useHls), prefs.useHls)
         previewName.text = g.name
         previewQuality.text = listOf(v.label, g.badges.takeIf { g.variants.size > 1 }).filterNotNull().joinToString("  ·  ")
@@ -364,9 +391,18 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
     }
 
     private fun fullScreen(g: ChannelGroup) {
-        // The preview's decoder is handed over to the full-screen player.
-        releasePreview()
-        Playback.playChannel(this, g.key, chanAdapter.items.map { it.key })
+        val e = engine
+        if (e != null && previewKey == g.key) {
+            // The preview's player itself goes full screen: the channel keeps playing, no reload.
+            EngineHandoff.give(e, g.key, previewStream, prefs.useHls)
+            engine = null
+        } else releasePreview()
+        startActivity(
+            android.content.Intent(this, PlayerActivity::class.java)
+                .putExtra(PlayerActivity.EXTRA_KEY, g.key)
+                .putStringArrayListExtra(PlayerActivity.EXTRA_LIST, ArrayList(chanAdapter.items.map { it.key }))
+                .putExtra(PlayerActivity.EXTRA_FROM_LIVE, true)
+        )
     }
 
     private fun releasePreview() {
