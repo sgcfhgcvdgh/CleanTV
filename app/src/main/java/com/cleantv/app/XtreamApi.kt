@@ -46,7 +46,9 @@ class XtreamApi(serverInput: String, private val username: String, private val p
         fun friendlyError(e: Throwable): String = when (e) {
             is ApiException -> e.message ?: "Something went wrong"
             is java.net.UnknownHostException -> "Can't find that server – check the address"
-            is java.net.SocketTimeoutException -> "The server took too long to answer"
+            is java.net.SocketTimeoutException ->
+                "Your provider's server took too long to answer. It may be busy or down, or blocking your VPN. " +
+                    "Try again in a few minutes, or with the VPN off."
             is java.net.ConnectException -> "Couldn't connect to the server – check the address and port"
             else -> "Couldn't reach the server (${e.javaClass.simpleName}${e.message?.let { ": $it" } ?: ""})"
         }
@@ -60,10 +62,40 @@ class XtreamApi(serverInput: String, private val username: String, private val p
         if (action != null) append("&action=").append(action)
     }
 
-    private fun get(url: String): String {
+    /**
+     * Every request to your provider goes through here, at most two at a time and spaced out a
+     * little: many providers treat a burst of requests as an attack and stop answering for a while.
+     */
+    private fun get(url: String, connectMs: Int = 20_000, readMs: Int = 90_000): String {
+        Gate.enter()
+        try {
+            return fetch(url, connectMs, readMs)
+        } finally {
+            Gate.leave()
+        }
+    }
+
+    private object Gate {
+        private val slots = java.util.concurrent.Semaphore(2, true)
+        private val lock = Any()
+        private var last = 0L
+
+        fun enter() {
+            slots.acquire()
+            synchronized(lock) {
+                val wait = last + 150 - System.currentTimeMillis()
+                if (wait > 0) Thread.sleep(wait)
+                last = System.currentTimeMillis()
+            }
+        }
+
+        fun leave() = slots.release()
+    }
+
+    private fun fetch(url: String, connectMs: Int, readMs: Int): String {
         val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 90_000
+        conn.connectTimeout = connectMs
+        conn.readTimeout = readMs
         conn.instanceFollowRedirects = true
         conn.setRequestProperty("User-Agent", USER_AGENT)
         try {
@@ -78,7 +110,13 @@ class XtreamApi(serverInput: String, private val username: String, private val p
 
     /** Checks the login. Throws ApiException with a readable message if it fails. */
     fun login() {
-        val body = get(apiUrl(null))
+        // A busy provider can take a while: one patient retry before giving up.
+        val body = try {
+            get(apiUrl(null), connectMs = 25_000, readMs = 40_000)
+        } catch (e: java.net.SocketTimeoutException) {
+            Thread.sleep(2_000)
+            get(apiUrl(null), connectMs = 30_000, readMs = 60_000)
+        }
         val json = try {
             JSONObject(body)
         } catch (e: Exception) {

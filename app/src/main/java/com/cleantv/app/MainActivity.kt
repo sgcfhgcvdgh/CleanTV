@@ -378,7 +378,8 @@ class MainActivity : AppCompatActivity(), CardHost {
             val all = leagues.flatMap { l -> runCatching { SportsFeed.games(l, extraDays = false) }.getOrDefault(emptyList()) }
             val games = all.filter { it.state == GameState.LIVE }
             // Matching every game now (in the background) means Sports opens with its channels ready.
-            val found = if (Library.data != null) SportsGuide.matchAll(prefs, all) else emptyMap()
+            // On Home: names and TV listings only, no burst of guide requests to your provider.
+            val found = if (Library.data != null) SportsGuide.matchAll(prefs, all, useGuide = false) else emptyMap()
             val cards = games.map { g -> Card.GameCard(g, SportsGuide.watchable(found[g.id])) }
                 .sortedByDescending { it.watchable }
             Bg.ui {

@@ -37,7 +37,7 @@ object SportsGuide {
      * Looks up every game (blocks; call from a background thread). Refreshes the channel list
      * first when it's more than 30 minutes old, since event channels are renamed through the day.
      */
-    fun matchAll(prefs: Prefs, games: List<Game>): Map<String, List<GameMatcher.Candidate>> {
+    fun matchAll(prefs: Prefs, games: List<Game>, useGuide: Boolean = true): Map<String, List<GameMatcher.Candidate>> {
         if (games.isEmpty()) return emptyMap()
         val api = XtreamApi(prefs.server, prefs.username, prefs.password)
         val stale = System.currentTimeMillis() - Library.loadedAt > 30 * Net.MINUTE
@@ -47,7 +47,10 @@ object SportsGuide {
         val now = System.currentTimeMillis()
         // Only games on now or within six hours can be checked against the guide.
         val soon = games.filter { it.state == GameState.LIVE || (it.state == GameState.UPCOMING && it.startMs - now < 6 * Net.HOUR) }
-        val guide = if (soon.isEmpty()) emptyMap() else Epg.loadAll(prefs, guideChannels(lib, soon))
+        // The TV guide means one request per channel to your provider: only when Sports is open.
+        val guide = if (soon.isEmpty()) emptyMap()
+        else if (useGuide) Epg.loadAll(prefs, guideChannels(lib, soon))
+        else Epg.cachedOnly(guideChannels(lib, soon))
         // Broadcaster listings (TheSportsDB premium key), for every day these games are on.
         val active = games.filter { it.state != GameState.FINISHED }
         val listings = if (prefs.sportsDbKey.isBlank()) emptyList()

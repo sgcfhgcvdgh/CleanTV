@@ -12,7 +12,7 @@ import java.util.concurrent.Executors
  * until its programmes have finished.
  */
 object Epg {
-    private val pool = Executors.newFixedThreadPool(3)
+    private val pool = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
     private val cache = HashMap<Int, List<Programme>>()
     private val fetchedAt = HashMap<Int, Long>()
@@ -92,7 +92,7 @@ object Epg {
             if (fresh != null) out[g.key] = fresh else todo += g to id
         }
         if (todo.isNotEmpty()) {
-            val ex = Executors.newFixedThreadPool(4)
+            val ex = Executors.newFixedThreadPool(2)
             try {
                 ex.invokeAll(todo.map { (g, id) ->
                     java.util.concurrent.Callable {
