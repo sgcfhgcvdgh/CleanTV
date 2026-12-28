@@ -110,6 +110,8 @@ sealed class Card {
         val subtitle: String? = null,
         val match: Int = 0,
         val episodeIndex: Int = -1,
+        /** Small chip on the poster, e.g. a critics' score "RT 97%". */
+        val badge: String? = null,
     ) : Card() {
         override val id get() = title.key
     }
@@ -227,7 +229,10 @@ class CardAdapter(private val host: CardHost, private val style: RowStyle) : Rec
             it.visibility = if (c.progress >= 0f) View.VISIBLE else View.GONE
             it.progress = (c.progress * 1000).toInt()
         }
-        h.badge?.visibility = View.GONE
+        h.badge?.let { b ->
+            b.text = c.badge ?: ""
+            b.visibility = if (c.badge != null) View.VISIBLE else View.GONE
+        }
         val url = if (style == RowStyle.WIDE) t.backdrop ?: t.poster else t.poster
         h.image.scaleType = ImageView.ScaleType.CENTER_CROP
         h.image.setPadding(0, 0, 0, 0)

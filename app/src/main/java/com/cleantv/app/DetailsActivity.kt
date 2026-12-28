@@ -239,7 +239,10 @@ class DetailsActivity : AppCompatActivity(), CardHost {
 
         // Critic scores and reviews.
         Bg.run {
-            val sc = Meta.scores(prefs, t)
+            // OMDb when you've added a key; otherwise the critics' scores that ship with the app.
+            val sc = Meta.scores(prefs, t) ?: CriticPicks.scoreOf(t)?.let { c ->
+                Scores(rottenTomatoes = c.tomatometer?.let { "$it%" }, metacritic = c.metascore?.toString())
+            }
             val reviews = Meta.reviews(prefs, t)
             Bg.ui {
                 if (isFinishing) return@ui
@@ -262,7 +265,7 @@ class DetailsActivity : AppCompatActivity(), CardHost {
                 criticsStatus.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
                 criticsStatus.text = when {
                     prefs.omdbKey.isBlank() && reviews.isEmpty() ->
-                        "No reviews found. Add a free OMDb key in Settings → Critic reviews to see Rotten Tomatoes, Metacritic and IMDb scores."
+                        "No critic scores for ${t.label} yet. For scores on every title and full Guardian reviews, add free OMDb and Guardian keys in Settings → Critic reviews."
                     else -> "No critic reviews found for ${t.label}."
                 }
             }
@@ -278,7 +281,7 @@ class DetailsActivity : AppCompatActivity(), CardHost {
                 .filter { it.key != t.key }
         } else emptyList()
         val pool = if (t.kind == Kind.MOVIE) Catalog.movies else Catalog.shows
-        val similar = Recommender.similar(genres, t.categoryKeys, t.key, pool, watched, 30)
+        val similar = Recommender.similar(t, pool, watched, 30, Catalog.stats, genres)
         val list = (owned + similar).distinctBy { it.key }.take(30)
         Bg.ui {
             if (isFinishing || list.isEmpty()) return@ui

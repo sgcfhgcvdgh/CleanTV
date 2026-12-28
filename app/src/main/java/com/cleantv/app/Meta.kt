@@ -173,6 +173,8 @@ object Meta {
             .replace("&nbsp;", " ").trim()
 
     fun reviews(prefs: Prefs, t: Title): List<Review> {
+        // The Guardian's shared "test" key no longer works: only ask with your own key.
+        if (prefs.guardianKey == "test") return emptyList()
         val section = if (t.kind == Kind.MOVIE) "film" else "tv-and-radio"
         val url = "https://content.guardianapis.com/search?section=$section&tag=tone/reviews" +
             "&q=" + enc("\"${t.name}\"") +

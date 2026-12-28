@@ -4,6 +4,9 @@ on:
   push:
     branches: [main, master]
   workflow_dispatch:
+  # Weekly rebuild, so the critics' must-watch scores stay current.
+  schedule:
+    - cron: "0 5 * * 1"
 
 permissions:
   contents: write
@@ -21,11 +24,19 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Critics' scores (Rotten Tomatoes / Metacritic via Wikidata). Never fails the build: if
+      # Wikidata is unreachable the copy already in the repository is used.
+      - name: Refresh critics' scores
+        continue-on-error: true
+        timeout-minutes: 12
+        run: python3 scripts/critics.py app/src/main/assets/critics.json
+
       - name: Test and build
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon testDebugUnitTest assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk CleanTV.apk
+          cp app/src/main/assets/critics.json critics.json
 
       - name: Publish APK to the "latest" release
         uses: softprops/action-gh-release@v2
@@ -33,7 +44,9 @@ jobs:
           tag_name: latest
           name: Clean TV – latest build
           body: "Install on Fire TV with the Downloader app using: https://github.com/${{ github.repository }}/releases/download/latest/CleanTV.apk"
-          files: CleanTV.apk
+          files: |
+            CleanTV.apk
+            critics.json
           make_latest: true
 
       - uses: actions/upload-artifact@v4

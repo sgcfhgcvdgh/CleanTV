@@ -331,6 +331,7 @@ class MainActivity : AppCompatActivity(), CardHost {
                 status.visibility = View.GONE
                 render(keepFocus = !firstRender)
                 loadLiveSports()
+                loadCriticPicks()
                 // Channels are big: fetch them once Home has settled, so browsing stays smooth.
                 handler.postDelayed({ if (!isFinishing) loadChannelsQuietly() }, 6_000)
             }
@@ -342,6 +343,15 @@ class MainActivity : AppCompatActivity(), CardHost {
         Bg.run {
             if (!Catalog.showsLoaded) runCatching { Catalog.loadShows(api) }.onFailure { showError = it }
             done()
+        }
+    }
+
+    /** Matches the critics' must-watch list to your library, then adds those rows. */
+    private fun loadCriticPicks() {
+        Bg.run {
+            val before = CriticPicks.version
+            runCatching { CriticPicks.load(applicationContext) }
+            if (CriticPicks.version != before) Bg.ui { if (!isFinishing && !isDestroyed) render(keepFocus = true) }
         }
     }
 
@@ -467,6 +477,7 @@ class MainActivity : AppCompatActivity(), CardHost {
 
     private fun cacheKey(s: Section) = listOf(
         Catalog.index.version, rowState(), Library.data != null, liveRow?.cards?.size ?: -1, prefs.favourites.size,
+        CriticPicks.version,
     ).joinToString("|")
 
     private fun rowsFor(s: Section): Pair<List<Row>, Featured?> {
@@ -533,10 +544,19 @@ class MainActivity : AppCompatActivity(), CardHost {
 
         if (picks.isNotEmpty()) rows += Row("picks", "Top picks for you", picks.map { card(it.first) })
 
+        // Must-watch by professional critics (Rotten Tomatoes Tomatometer / Metascore).
+        fun criticRow(kind: Kind, id: String, label: String) {
+            val list = CriticPicks.picks(kind)
+            if (list.size >= 4) rows += Row(id, label, list.map { (t, sc) -> Card.TitleCard(t, match = match[t.key] ?: 0, badge = sc.badge) })
+        }
+        if (s != Section.SHOWS) criticRow(Kind.MOVIE, "critics-films", "Must-watch films · critics' picks")
+        if (s != Section.MOVIES) criticRow(Kind.SHOW, "critics-tv", "Must-watch TV · critics' picks")
+
         // "Because you watched" for your two most recent titles
         val exclude = profile.watched
         for (w in history.filter { s == Section.HOME || (s == Section.MOVIES) == (it.kind == Kind.MOVIE) }.take(2)) {
-            val similar = Recommender.similar(w.genres, w.categoryKeys, w.key, pool, exclude)
+            val seed = Catalog.title(w.key) ?: continue
+            val similar = Recommender.similar(seed, pool, exclude, 20, Catalog.stats, w.genres)
             if (similar.size >= 4) rows += Row("because:${w.key}", "Because you watched ${w.name}", similar.map { card(it) })
         }
 
@@ -647,6 +667,7 @@ class MainActivity : AppCompatActivity(), CardHost {
         bits += if (t.kind == Kind.MOVIE) "Film" else "Series"
         if (t.genres.isNotEmpty()) bits += t.genres.take(3).joinToString(", ")
         t.rating?.let { bits += "★ %.1f".format(it) }
+        CriticPicks.scoreOf(t)?.let { bits += it.line }
         Motion.swapText(heroMeta, bits.joinToString("   ·   "))
         Motion.swapText(heroPlot, t.plot ?: "")
         heroScores.removeAllViews()

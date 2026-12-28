@@ -60,6 +60,9 @@ object Catalog {
         val version: Int,
     )
 
+    /** Category sizes and title words, for title-specific suggestions. */
+    @Volatile var stats = Recommender.Stats.EMPTY; private set
+
     @Volatile var index = Index(emptyMap(), emptyList(), emptyList(), emptyList(), emptyList(), emptyMap(), 0); private set
 
     private fun reindex() {
@@ -72,6 +75,7 @@ object Catalog {
             for (c in t.categoryKeys) byCat.getOrPut((if (t.kind == Kind.MOVIE) "m|" else "s|") + c) { ArrayList() } += t
             for (g in t.genres) byGenre.getOrPut(g) { ArrayList() } += t
         }
+        stats = Recommender.Stats.of(movies + shows)
         index = Index(
             byCat, newest(movies), newest(shows), top(movies), top(shows),
             byGenre.mapValues { (_, v) -> v.sortedByDescending { it.rating ?: 0.0 } },

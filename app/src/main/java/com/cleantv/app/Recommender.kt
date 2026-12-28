@@ -80,22 +80,101 @@ object Recommender {
             .toList()
     }
 
-    /** Titles like one you watched: shared genres first, then shared categories, then rating. */
-    fun similar(seedGenres: List<String>, seedCats: Set<String>, seedKey: String, titles: List<Title>, exclude: Set<String>, n: Int = 20): List<Title> {
-        val sg = seedGenres.map { genreKey(it) }.toSet()
-        return titles.asSequence()
-            .filter { it.key != seedKey && it.key !in exclude }
-            .map { t ->
-                val tg = t.genres.map { genreKey(it) }.toSet()
-                val union = (sg + tg).size
-                val jaccard = if (union == 0) 0.0 else (sg intersect tg).size.toDouble() / union
-                val cat = if (t.categoryKeys.any { it in seedCats }) 0.35 else 0.0
-                t to (jaccard + cat + ((t.rating ?: 6.0) - 6.0) / 40.0)
+    /** Library-wide counts that tell a telling signal from a common one. */
+    class Stats(
+        /** Titles per category key. */
+        val categorySize: Map<String, Int>,
+        /** Titles whose name contains each word. */
+        val wordCount: Map<String, Int>,
+        val total: Int,
+        /** Each title's name words, worked out once. */
+        val words: Map<String, List<String>> = emptyMap(),
+    ) {
+        fun wordsOf(t: Title): List<String> = words[t.key] ?: titleWords(t.name)
+
+        companion object {
+            val EMPTY = Stats(emptyMap(), emptyMap(), 0)
+
+            fun of(titles: List<Title>): Stats {
+                val cats = HashMap<String, Int>()
+                val counts = HashMap<String, Int>()
+                val words = HashMap<String, List<String>>(titles.size * 2)
+                for (t in titles) {
+                    for (c in t.categoryKeys) cats[c] = (cats[c] ?: 0) + 1
+                    val w = titleWords(t.name)
+                    words[t.key] = w
+                    for (x in w) counts[x] = (counts[x] ?: 0) + 1
+                }
+                return Stats(cats, counts, titles.size, words)
             }
-            .filter { it.second > 0.3 }
-            .sortedByDescending { it.second }
-            .take(n)
-            .map { it.first }
+        }
+    }
+
+    private val STOP = setOf(
+        "the", "and", "with", "from", "that", "this", "part", "movie", "film", "series", "season", "edition",
+        "version", "collection", "extended", "directors", "cut", "remastered", "uncut", "special",
+    )
+
+    /** The words of a title worth comparing: 4+ letters, not filler, not numbers. */
+    fun titleWords(name: String): List<String> =
+        name.lowercase().split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 4 && it !in STOP && !it.all { c -> c.isDigit() } }
+            .distinct()
+
+    /**
+     * Titles like [seed], specific to it:
+     *  - the same franchise (an uncommon word shared in the title: "Potter", "Bourne")
+     *  - shared genres, when known
+     *  - a shared category, counted by how specific it is (a niche category says a lot,
+     *    a catch-all "Movies 2024" almost nothing)
+     *  - a similar release year
+     * plus a small tie-break of its own per title, so two films never get the same list.
+     */
+    fun similar(
+        seed: Title, titles: List<Title>, exclude: Set<String>, n: Int = 20,
+        stats: Stats = Stats.EMPTY, extraGenres: List<String> = emptyList(),
+    ): List<Title> {
+        val total = maxOf(stats.total, titles.size, 2)
+        val rare = maxOf(3, (total * 0.002).toInt())
+        val sg = (seed.genres + extraGenres).map { genreKey(it) }.toSet()
+        val seedWords = stats.wordsOf(seed).filter { (stats.wordCount[it] ?: 1) <= rare }.toSet()
+        val seedYear = seed.year?.toIntOrNull()
+        val logTotal = kotlin.math.ln(total.toDouble())
+
+        fun specificity(cat: String): Double {
+            val size = stats.categorySize[cat] ?: return 0.4
+            if (size >= total) return 0.0
+            return (kotlin.math.ln(total.toDouble() / size) / logTotal).coerceIn(0.0, 1.0)
+        }
+
+        fun score(t: Title): Double {
+            var sc = 0.0
+            if (sg.isNotEmpty() && t.genres.isNotEmpty()) {
+                val tg = t.genres.map { genreKey(it) }.toSet()
+                sc += (sg intersect tg).size.toDouble() / (sg + tg).size
+            }
+            val shared = t.categoryKeys.filter { it in seed.categoryKeys }
+            if (shared.isNotEmpty()) sc += 0.7 * shared.maxOf { specificity(it) }
+            if (seedWords.isNotEmpty()) {
+                val same = stats.wordsOf(t).count { it in seedWords }
+                if (same > 0) sc += if (same >= 2) 0.95 else 0.8
+            }
+            val ty = t.year?.toIntOrNull()
+            if (seedYear != null && ty != null) sc += 0.25 * kotlin.math.exp(-kotlin.math.abs(ty - seedYear) / 5.0)
+            if (t.kind == seed.kind) sc += 0.05
+            sc += ((t.rating ?: 6.0) - 6.0) / 40.0
+            // A tie-break of this pair's own, so lists differ from title to title.
+            sc += ((seed.key + "|" + t.key).hashCode() and 0xffff) / 65535.0 * 0.06
+            return sc
+        }
+
+        val scored = titles.asSequence()
+            .filter { it.key != seed.key && it.key !in exclude }
+            .map { it to score(it) }
             .toList()
+        val strong = scored.filter { it.second > 0.32 }
+        // Little to go on: take the best of what there is rather than nothing.
+        val pick = if (strong.size >= 4) strong else scored.filter { it.second > 0.15 }
+        return pick.sortedByDescending { it.second }.take(n).map { it.first }
     }
 }

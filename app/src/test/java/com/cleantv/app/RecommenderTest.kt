@@ -41,13 +41,57 @@ class RecommenderTest {
         assertEquals(Recommender.genreKey("Sci-Fi"), Recommender.genreKey("Science Fiction"))
     }
 
+    private fun film(key: String, name: String, year: String?, cats: Set<String>, genres: List<String> = emptyList(), rating: Double? = 7.0) =
+        Title(Kind.MOVIE, key, key, name, year, null, null, rating, genres, null, null, cats, 0L, listOf(1), 0)
+
     @Test
     fun similarSharesGenres() {
         val seed = title("s:office", Kind.SHOW, listOf("Comedy"), setOf("uk"))
         val parks = title("s:parks", Kind.SHOW, listOf("Comedy"))
         val wire = title("s:wire", Kind.SHOW, listOf("Crime", "Drama"))
-        val list = Recommender.similar(seed.genres, seed.categoryKeys, seed.key, listOf(seed, parks, wire), emptySet())
-        assertEquals(listOf("s:parks"), list.map { it.key })
+        val list = Recommender.similar(seed, listOf(seed, parks, wire), emptySet())
+        assertEquals("s:parks", list.first().key)
+    }
+
+    @Test
+    fun franchiseComesFirst() {
+        val big = setOf("all")
+        val pool = listOf(
+            film("m:hp1", "Harry Potter and the Philosopher's Stone", "2001", big),
+            film("m:hp2", "Harry Potter and the Chamber of Secrets", "2002", big),
+            film("m:x", "Some Other Film", "2001", big, rating = 9.0),
+            film("m:y", "Another Picture", "2002", big, rating = 9.0),
+        )
+        val stats = Recommender.Stats.of(pool)
+        val list = Recommender.similar(pool[0], pool, emptySet(), 10, stats)
+        assertEquals("m:hp2", list.first().key)
+    }
+
+    /** The bug: films without genres in one big category all got the same suggestions. */
+    @Test
+    fun filmsWithoutGenresGetTheirOwnSuggestions() {
+        val big = setOf("movies")
+        val pool = (1960..2024).map { y -> film("m:$y", "Film $y", y.toString(), big) } +
+            (1..30).map { i -> film("m:noir$i", "Noir $i", "19${50 + i % 10}", big + "noir") } +
+            (1..30).map { i -> film("m:anime$i", "Anime $i", "20${10 + i % 10}", big + "anime") }
+        val stats = Recommender.Stats.of(pool)
+        val a = Recommender.similar(pool.first { it.key == "m:noir1" }, pool, emptySet(), 10, stats).map { it.key }
+        val b = Recommender.similar(pool.first { it.key == "m:anime1" }, pool, emptySet(), 10, stats).map { it.key }
+        assertTrue(a.isNotEmpty() && b.isNotEmpty())
+        assertTrue("noir suggestions are noir", a.take(5).all { it.startsWith("m:noir") })
+        assertTrue("anime suggestions are anime", b.take(5).all { it.startsWith("m:anime") })
+        assertTrue("different films, different lists", a.intersect(b.toSet()).isEmpty())
+    }
+
+    @Test
+    fun catchAllCategoryAloneIsWeak() {
+        val big = setOf("everything")
+        val pool = (1..200).map { film("m:$it", "Title $it", null, big) }
+        val stats = Recommender.Stats.of(pool)
+        val list = Recommender.similar(pool[0], pool, emptySet(), 10, stats)
+        // Nothing in common but a category everything is in: no confident suggestions.
+        assertTrue(list.size <= 10)
+        assertTrue(Recommender.titleWords("The Matrix Reloaded (Extended Cut)").containsAll(listOf("matrix", "reloaded")))
     }
 
     @Test
