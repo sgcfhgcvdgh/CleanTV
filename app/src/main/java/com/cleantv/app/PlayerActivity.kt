@@ -59,6 +59,8 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
     private lateinit var nextText: TextView
     private lateinit var loading: ProgressBar
     private lateinit var tuning: View
+    private lateinit var freeze: android.widget.ImageView
+    private var leaving = false
     private lateinit var tuningLogo: ImageView
     private lateinit var tuningName: TextView
     private lateinit var errorText: TextView
@@ -122,6 +124,7 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
         nextText = findViewById(R.id.next)
         loading = findViewById(R.id.loading)
         tuning = findViewById(R.id.tuning)
+        freeze = findViewById(R.id.freeze)
         tuningLogo = findViewById(R.id.tuningLogo)
         tuningName = findViewById(R.id.tuningName)
         errorText = findViewById(R.id.errorText)
@@ -193,6 +196,7 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
         e.listener = this
         if (e is VlcEngine) { playerView.visibility = View.GONE; e.moveTo(vlcLayout) } else { vlcLayout.visibility = View.GONE; e.moveTo(playerView) }
         e.setAspect(prefs.aspect)
+        FrameFreeze.showUntilPlaying(freeze, e)
         hls = t.hls
         order.firstOrNull { it.stream.id == t.streamId }?.let { current = it }
         resetWatchdog()
@@ -201,6 +205,21 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
         tuning.visibility = View.GONE
         loading.visibility = if (e.isBuffering) View.VISIBLE else View.GONE
         updateOverlay()
+    }
+
+    /** Back to Live TV: copy the picture first, so the preview shows it while the player moves back. */
+    override fun finish() {
+        val e = engine
+        if (leaving || e == null || !intent.getBooleanExtra(EXTRA_FROM_LIVE, false)) {
+            super.finish()
+            overridePendingTransition(0, 0)
+            return
+        }
+        leaving = true
+        FrameFreeze.capture(window.decorView) {
+            super.finish()
+            overridePendingTransition(0, 0)
+        }
     }
 
     override fun onPause() {
@@ -335,6 +354,7 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
 
     /** [tune]: a new start (new channel or version): cover the picture until it's flowing. */
     private fun playVariant(v: Variant, announce: Boolean, tune: Boolean = announce) {
+        FrameFreeze.clear(freeze)
         current = v
         reachedReady = false
         resetWatchdog()

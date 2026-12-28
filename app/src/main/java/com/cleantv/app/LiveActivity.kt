@@ -49,6 +49,8 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
     private lateinit var previewExo: PlayerView
     private lateinit var previewEmpty: TextView
     private lateinit var previewLoading: ProgressBar
+    private lateinit var previewFreeze: android.widget.ImageView
+    private var switching = false
     private lateinit var previewName: TextView
     private lateinit var previewQuality: TextView
     private lateinit var previewNow: TextView
@@ -90,6 +92,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         previewExo = findViewById(R.id.previewExo)
         previewEmpty = findViewById(R.id.previewEmpty)
         previewLoading = findViewById(R.id.previewLoading)
+        previewFreeze = findViewById(R.id.previewFreeze)
         previewName = findViewById(R.id.previewName)
         previewQuality = findViewById(R.id.previewQuality)
         previewNow = findViewById(R.id.previewNow)
@@ -163,6 +166,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         e.listener = this
         if (e is VlcEngine) { previewExo.visibility = View.GONE; e.moveTo(previewVlc) } else { previewVlc.visibility = View.GONE; e.moveTo(previewExo) }
         e.setAspect(0)
+        FrameFreeze.showUntilPlaying(previewFreeze, e)
         previewKey = t.channelKey
         previewStream = t.streamId
         chanAdapter.playingKey = t.channelKey
@@ -355,6 +359,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
     }
 
     private fun startPreview(g: ChannelGroup) {
+        FrameFreeze.clear(previewFreeze)
         val first = previewKey == null
         previewKey = g.key
         chanAdapter.playingKey = g.key
@@ -391,18 +396,33 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
     }
 
     private fun fullScreen(g: ChannelGroup) {
+        if (switching) return
         val e = engine
+        val open = {
+            switching = false
+            startActivity(
+                android.content.Intent(this, PlayerActivity::class.java)
+                    .putExtra(PlayerActivity.EXTRA_KEY, g.key)
+                    .putStringArrayListExtra(PlayerActivity.EXTRA_LIST, ArrayList(chanAdapter.items.map { it.key }))
+                    .putExtra(PlayerActivity.EXTRA_FROM_LIVE, true)
+            )
+            // No slide or fade between the screens: the picture just grows.
+            overridePendingTransition(0, 0)
+        }
         if (e != null && previewKey == g.key) {
             // The preview's player itself goes full screen: the channel keeps playing, no reload.
-            EngineHandoff.give(e, g.key, previewStream, prefs.useHls)
-            engine = null
-        } else releasePreview()
-        startActivity(
-            android.content.Intent(this, PlayerActivity::class.java)
-                .putExtra(PlayerActivity.EXTRA_KEY, g.key)
-                .putStringArrayListExtra(PlayerActivity.EXTRA_LIST, ArrayList(chanAdapter.items.map { it.key }))
-                .putExtra(PlayerActivity.EXTRA_FROM_LIVE, true)
-        )
+            // Its last picture is copied first, so full screen shows it while the player moves.
+            switching = true
+            FrameFreeze.capture(findViewById(R.id.previewBox)) {
+                if (isFinishing || isDestroyed || engine !== e) { switching = false; return@capture }
+                EngineHandoff.give(e, g.key, previewStream, prefs.useHls)
+                engine = null
+                open()
+            }
+        } else {
+            releasePreview()
+            open()
+        }
     }
 
     private fun releasePreview() {

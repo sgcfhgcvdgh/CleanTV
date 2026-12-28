@@ -16,6 +16,13 @@
         app:keep_content_on_player_reset="true"
         app:resize_mode="fit" app:show_buffering="never" app:use_controller="false" />
 
+    <!-- The last picture, held while the player moves here from the other screen. -->
+    <ImageView
+        android:id="@+id/freeze"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="#000000" android:importantForAccessibility="no"
+        android:scaleType="fitCenter" android:visibility="gone" />
+
     <!-- Covers the picture while a channel tunes in, so its first stutter never shows. -->
     <LinearLayout
         android:id="@+id/tuning"
