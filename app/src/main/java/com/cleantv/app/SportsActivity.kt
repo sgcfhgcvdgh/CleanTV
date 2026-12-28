@@ -296,17 +296,18 @@ class SportsActivity : AppCompatActivity(), CardHost {
         if (event.action == KeyEvent.ACTION_DOWN) {
             movingAlongChips = inChips && (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
             when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_DOWN -> if (inChips) {
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (inRows) {
+                    Rows.moveVertical(rowsView, rowsAdapter, focus!!, down = true)
+                    return true
+                } else if (inChips) {
                     // From the tabs straight to the first game.
                     firstRowCard()?.let { it.requestFocus(); return true }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> if (inRows) {
-                    val next = focus!!.focusSearch(View.FOCUS_UP)
-                    if (next == null || !isIn(rowsView, next)) {
-                        // Leaving the games upwards always lands on the sport you're watching.
-                        focusChips(); return true
-                    }
+                    if (Rows.moveVertical(rowsView, rowsAdapter, focus!!, down = false)) return true
+                    // Leaving the games upwards always lands on the sport you're watching.
+                    focusChips(); return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     val next = focus?.focusSearch(View.FOCUS_LEFT)

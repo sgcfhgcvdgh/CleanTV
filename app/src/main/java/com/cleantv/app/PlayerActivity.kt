@@ -56,6 +56,9 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
     private lateinit var nowDesc: TextView
     private lateinit var nextText: TextView
     private lateinit var loading: ProgressBar
+    private lateinit var tuning: View
+    private lateinit var tuningLogo: ImageView
+    private lateinit var tuningName: TextView
     private lateinit var errorText: TextView
     private lateinit var toast: TextView
     private lateinit var listPanel: LinearLayout
@@ -81,6 +84,8 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
 
     // Watchdog state
     private var lastFrames = -1
+    private var lastAudio = -1
+    private var quietSince = 0L
     private var lastPos = -1L
     private var stuckSince = 0L
     private var bufferingSince = 0L
@@ -114,6 +119,9 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
         nowDesc = findViewById(R.id.nowDesc)
         nextText = findViewById(R.id.next)
         loading = findViewById(R.id.loading)
+        tuning = findViewById(R.id.tuning)
+        tuningLogo = findViewById(R.id.tuningLogo)
+        tuningName = findViewById(R.id.tuningName)
         errorText = findViewById(R.id.errorText)
         toast = findViewById(R.id.toast)
         listPanel = findViewById(R.id.listPanel)
@@ -153,7 +161,7 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
         super.onStart()
         if (engine == null) createEngine()
         engine?.start()
-        current?.let { playVariant(it, announce = false) }
+        current?.let { playVariant(it, announce = false, tune = true) }
         handler.postDelayed(watchdog, 2_000)
     }
 
@@ -197,6 +205,7 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
     // ------------------------------------------------------------------ engine events
 
     override fun onReady() {
+        handler.removeCallbacks(showSpinner)
         loading.visibility = View.GONE
         reachedReady = true
         errorText.visibility = View.GONE
@@ -205,7 +214,44 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
     }
 
     override fun onBuffering() {
-        loading.visibility = View.VISIBLE
+        // The tuning card already says it's loading; mid-play, only a stall longer than a blink shows the spinner.
+        if (tuning.visibility != View.VISIBLE) {
+            handler.removeCallbacks(showSpinner)
+            handler.postDelayed(showSpinner, 700)
+        }
+    }
+
+    private val showSpinner = Runnable { if (engine?.isBuffering == true) loading.visibility = View.VISIBLE }
+
+    // ---- Tuning card: hides the picture until frames are flowing smoothly, then fades away ----
+
+    private var tuneStartFrames = -1
+    private var tuneDeadline = 0L
+
+    private fun showTuning(g: ChannelGroup) {
+        tuningName.text = g.name
+        if (g.icon != null) tuningLogo.load(g.icon) else { tuningLogo.dispose(); tuningLogo.setImageResource(R.drawable.ic_tv) }
+        handler.removeCallbacks(revealCheck)
+        tuning.animate().cancel()
+        tuning.alpha = 1f
+        tuning.visibility = View.VISIBLE
+        loading.visibility = View.GONE
+        tuneStartFrames = -1
+        tuneDeadline = SystemClock.elapsedRealtime() + 8_000
+        handler.postDelayed(revealCheck, 150)
+    }
+
+    private val revealCheck = object : Runnable {
+        override fun run() {
+            val e = engine ?: return
+            val frames = e.framesShown()
+            if (e.isReady && tuneStartFrames < 0) tuneStartFrames = frames.coerceAtLeast(0)
+            // A few frames in a row means the picture is moving smoothly, not stuck on its first frame.
+            val flowing = e.isReady && (frames < 0 || frames - tuneStartFrames >= 4 || !e.hasVideo())
+            if (flowing || SystemClock.elapsedRealtime() > tuneDeadline) {
+                tuning.animate().alpha(0f).setDuration(280).withEndAction { tuning.visibility = View.GONE }.start()
+            } else handler.postDelayed(this, 150)
+        }
     }
 
     override fun onEnded() {
@@ -249,11 +295,12 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
         loadGuide(g)
     }
 
-    private fun playVariant(v: Variant, announce: Boolean) {
+    /** [tune]: a new start (new channel or version): cover the picture until it's flowing. */
+    private fun playVariant(v: Variant, announce: Boolean, tune: Boolean = announce) {
         current = v
         reachedReady = false
         resetWatchdog()
-        loading.visibility = View.VISIBLE
+        if (tune) group?.let { showTuning(it) }
         engine?.play(api.streamUrl(v.stream.id, hls), hls)
         updateOverlay()
         if (announce) showOverlay()
@@ -289,7 +336,7 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
     // ------------------------------------------------------------------ watchdog
 
     private fun resetWatchdog() {
-        lastFrames = -1; lastPos = -1L; stuckSince = 0L; bufferingSince = 0L; readySince = 0L
+        lastFrames = -1; lastAudio = -1; quietSince = 0L; lastPos = -1L; stuckSince = 0L; bufferingSince = 0L; readySince = 0L
     }
 
     /**
@@ -313,6 +360,14 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
                         } else stuckSince = 0L
                         lastFrames = frames
                         lastPos = pos
+                        // Sound: the picture can carry on while the audio has silently stopped.
+                        val audio = e.audioPlayed()
+                        if (moving && e.hasAudio() && lastAudio > 0 && audio == lastAudio) {
+                            if (quietSince == 0L) quietSince = now
+                            else if (now - quietSince > 3_000L && now - quietSince < 5_000L) (e as? VlcEngine)?.nudgeAudio()
+                            else if (now - quietSince >= 5_000L) { quietSince = 0L; recover("The sound dropped") }
+                        } else quietSince = 0L
+                        lastAudio = audio
                         // Playing smoothly for a minute: forget earlier trouble.
                         if (readySince > 0 && now - readySince > STEADY_MS) recoveries = 0
                     }

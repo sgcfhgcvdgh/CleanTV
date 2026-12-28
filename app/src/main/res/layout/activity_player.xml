@@ -16,6 +16,32 @@
         app:keep_content_on_player_reset="true"
         app:resize_mode="fit" app:show_buffering="never" app:use_controller="false" />
 
+    <!-- Covers the picture while a channel tunes in, so its first stutter never shows. -->
+    <LinearLayout
+        android:id="@+id/tuning"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="#000000" android:gravity="center" android:orientation="vertical"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/tuningLogo"
+            android:layout_width="150dp" android:layout_height="90dp"
+            android:importantForAccessibility="no" android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/tuningName"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="14dp" android:fontFamily="sans-serif-black"
+            android:textColor="@color/text" android:textSize="22sp" />
+
+        <ProgressBar
+            android:id="@+id/tuningBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="160dp" android:layout_height="3dp"
+            android:layout_marginTop="18dp" android:indeterminate="true"
+            android:indeterminateTint="@color/accent" />
+    </LinearLayout>
+
     <ProgressBar
         android:id="@+id/loading"
         android:layout_width="56dp" android:layout_height="56dp"

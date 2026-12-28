@@ -61,6 +61,9 @@ interface LiveEngine {
     val isBuffering: Boolean
     /** Pictures shown so far for this stream, or -1 if the engine can't say. */
     fun framesShown(): Int
+    /** Sound played so far (buffers), or -1 if the engine can't say. */
+    fun audioPlayed(): Int
+    fun hasAudio(): Boolean
     fun positionMs(): Long
     fun hasVideo(): Boolean
     fun videoInfo(): String?
@@ -123,7 +126,12 @@ class VlcEngine(context: Context, private val layout: VLCVideoLayout, private va
                 }
                 MediaPlayer.Event.EndReached -> listener.onEnded()
                 MediaPlayer.Event.EncounteredError -> listener.onError(behindLive = false)
-                MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> listener.onTracksChanged()
+                MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> {
+                    // A stream that swaps its audio mid-way (ad breaks, regional switches) can leave
+                    // VLC with no sound selected: pick one straight back.
+                    keepAudio()
+                    listener.onTracksChanged()
+                }
             }
         }
     }
@@ -190,6 +198,32 @@ class VlcEngine(context: Context, private val layout: VLCVideoLayout, private va
     }
 
     override fun framesShown(): Int = runCatching { media?.stats?.displayedPictures }.getOrNull() ?: -1
+    override fun audioPlayed(): Int = runCatching { media?.stats?.playedAbuffers }.getOrNull() ?: -1
+    override fun hasAudio(): Boolean = runCatching { (player.audioTracks ?: emptyArray()).any { it.id >= 0 } }.getOrDefault(false)
+
+    private var chosenAudio = -1
+
+    private fun keepAudio() {
+        runCatching {
+            val tracks = (player.audioTracks ?: emptyArray()).filter { it.id >= 0 }
+            if (tracks.isEmpty()) return
+            if (player.audioTrack < 0 || tracks.none { it.id == player.audioTrack }) {
+                // The one you picked if it's still there, otherwise the first.
+                val pick = tracks.firstOrNull { it.id == chosenAudio } ?: tracks.first()
+                player.setAudioTrack(pick.id)
+            }
+        }
+    }
+
+    /** Re-selects the sound when the watchdog finds it has gone quiet. */
+    fun nudgeAudio() {
+        runCatching {
+            val tracks = (player.audioTracks ?: emptyArray()).filter { it.id >= 0 }
+            val pick = tracks.firstOrNull { it.id == chosenAudio } ?: tracks.firstOrNull() ?: return
+            player.setAudioTrack(-1)
+            player.setAudioTrack(pick.id)
+        }
+    }
     override fun positionMs(): Long = player.time
     override fun hasVideo(): Boolean = runCatching { player.currentVideoTrack != null }.getOrDefault(false)
 
@@ -207,7 +241,8 @@ class VlcEngine(context: Context, private val layout: VLCVideoLayout, private va
     }
 
     override fun selectAudio(t: EngineTrack) {
-        player.setAudioTrack(t.key as Int)
+        chosenAudio = t.key as Int
+        player.setAudioTrack(chosenAudio)
     }
 
     override fun subtitleTracks(): List<EngineTrack> {
@@ -327,6 +362,14 @@ class ExoEngine(context: Context, private val view: PlayerView, private val list
         c.ensureUpdated()
         return c.renderedOutputBufferCount
     }
+
+    override fun audioPlayed(): Int {
+        val c = player.audioDecoderCounters ?: return -1
+        c.ensureUpdated()
+        return c.renderedOutputBufferCount
+    }
+
+    override fun hasAudio(): Boolean = player.audioFormat != null
 
     override fun positionMs(): Long = player.currentPosition
     override fun hasVideo(): Boolean = player.videoFormat != null

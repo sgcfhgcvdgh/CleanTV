@@ -326,6 +326,54 @@ object Rows {
         }
     }
 
+    /** The card you were last on in each row (by row id), to come back to. */
+    private val lastInRow = HashMap<String, Int>()
+
+    /**
+     * ▲ / ▼ between rows, the way the big streaming apps do it: to the row above or below,
+     * onto the card you were last on in that row (else the one at the left edge). Never
+     * sideways, whatever lines up on screen. False when there's no row that way.
+     */
+    fun moveVertical(rows: RecyclerView, adapter: RowsAdapter, focus: View, down: Boolean): Boolean {
+        // Walk up from the focused view to the card: the view sitting directly in a row's list,
+        // where that list's row sits directly in [rows].
+        var card: View? = focus
+        while (card != null) {
+            val p = card.parent
+            if (p is RecyclerView && p !== rows && (p.parent as? View)?.parent === rows) break
+            card = p as? View
+        }
+        if (card == null) return false
+        val inner = card.parent as RecyclerView
+        val rowView = inner.parent as View
+        val rowPos = rows.getChildAdapterPosition(rowView)
+        if (rowPos == RecyclerView.NO_POSITION) return false
+        adapter.rows.getOrNull(rowPos)?.let { lastInRow[it.id] = inner.getChildAdapterPosition(card).coerceAtLeast(0) }
+        val target = rowPos + if (down) 1 else -1
+        if (target !in 0 until adapter.itemCount) return false
+
+        fun focusIn(vh: RowsAdapter.VH) {
+            val lm = vh.list.layoutManager as LinearLayoutManager
+            val count = vh.list.adapter?.itemCount ?: 0
+            if (count == 0) return
+            val pos = (adapter.rows.getOrNull(target)?.id?.let { lastInRow[it] }
+                ?: lm.findFirstCompletelyVisibleItemPosition().takeIf { it >= 0 } ?: 0).coerceIn(0, count - 1)
+            val v = vh.list.findViewHolderForAdapterPosition(pos)?.itemView
+            if (v != null) v.requestFocus() else {
+                lm.scrollToPositionWithOffset(pos, 0)
+                vh.list.post { vh.list.findViewHolderForAdapterPosition(pos)?.itemView?.requestFocus() }
+            }
+        }
+        val vh = rows.findViewHolderForAdapterPosition(target) as? RowsAdapter.VH
+        if (vh != null) focusIn(vh) else {
+            rows.scrollToPosition(target)
+            rows.post { (rows.findViewHolderForAdapterPosition(target) as? RowsAdapter.VH)?.let { focusIn(it) } }
+        }
+        return true
+    }
+
+    fun forgetPositions() = lastInRow.clear()
+
     /** Right on the last card of a row moves to the start of the next row. */
     fun jumpToNextRow(card: View): Boolean {
         val inner = card.parent as? RecyclerView ?: return false

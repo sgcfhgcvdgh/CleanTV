@@ -393,6 +393,7 @@ class MainActivity : AppCompatActivity(), CardHost {
         section = s
         markSection()
         rowsAdapter.forgetScroll()
+        Rows.forgetPositions()
         // Show straight away that the press worked, even if the rows take a moment.
         val ready = synchronized(rowsCache) { rowsCache[s]?.first == cacheKey(s) }
         if (!ready) {
@@ -788,6 +789,12 @@ class MainActivity : AppCompatActivity(), CardHost {
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP -> if (focus != null && !isIn(rail, focus)) {
                     val down = event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                    // Between rows: straight up or down, onto your place in that row.
+                    if (isIn(rowsView, focus)) {
+                        if (Rows.moveVertical(rowsView, rowsAdapter, focus, down)) return true
+                        if (!down) { heroPlay.takeIf { featured != null }?.requestFocus(); return true }
+                        return true
+                    }
                     val next = focus.focusSearch(if (down) View.FOCUS_DOWN else View.FOCUS_UP)
                     if (next == null || isIn(rail, next)) {
                         when {

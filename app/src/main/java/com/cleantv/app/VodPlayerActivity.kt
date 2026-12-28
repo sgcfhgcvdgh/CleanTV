@@ -192,7 +192,29 @@ class VodPlayerActivity : AppCompatActivity(), LiveEngine.Listener {
         loading.visibility = View.VISIBLE
     }
 
-    override fun onEnded() = onEpisodeFinished()
+    /** Reconnects after early "ends" (dropped connections) for this episode. */
+    private var endRetries = 0
+
+    override fun onEnded() {
+        val e = episode ?: return
+        val pos = currentPos()
+        val dur = engine?.durationMs()?.takeIf { it > 0 }
+            ?: e.sources.getOrNull(sourceIdx)?.durationSecs?.let { it * 1000L } ?: 0L
+        // VLC also reports "the end" when the connection drops mid-way. Only a real end moves on.
+        val realEnd = (dur > 0 && pos >= dur - 90_000L) || (dur <= 0 && pos <= 0L)
+        when {
+            realEnd -> onEpisodeFinished()
+            endRetries < 6 -> {
+                endRetries++
+                say("The connection dropped – picking up again")
+                playSource(sourceIdx, seekMs = pos)
+            }
+            else -> {
+                endRetries = 0
+                onSourceFailed()
+            }
+        }
+    }
 
     override fun onTracksChanged() = updateOverlay()
 
@@ -206,6 +228,7 @@ class VodPlayerActivity : AppCompatActivity(), LiveEngine.Listener {
         val e = episode ?: return
         failed.clear()
         recoveries = 0
+        endRetries = 0
         order = SeriesGrouper.playOrder(e, prefs.defaultQuality)
         sourceIdx = order.firstOrNull() ?: 0
         val saved = if (resume) prefs.resumePosition(resumeKey(show!!, e)) else 0L
@@ -281,6 +304,7 @@ class VodPlayerActivity : AppCompatActivity(), LiveEngine.Listener {
     private val watchdog = object : Runnable {
         override fun run() {
             val e = engine
+            if (e != null) currentPos() // keeps the last good position, for picking up after a drop
             if (e != null && !isFinishing && !e.isPaused && seekTarget < 0) {
                 val now = SystemClock.elapsedRealtime()
                 when {
