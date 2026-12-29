@@ -454,7 +454,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         }
         infoProgress.visibility = if (airing) View.VISIBLE else View.GONE
         if (airing) infoProgress.progress = Epg.progress(p!!, now)
-        infoHint.text = if (p != null && !airing) "Starts at ${Epg.time(p.start)}   ·   OK: watch this channel now   ·   Back: what's on now"
+        infoHint.text = if (p != null && !airing) "OK: watch this channel now   ·   Back: return to now"
         else "OK: watch   ·   Hold OK: move channel   ·   ☰: options"
     }
 
