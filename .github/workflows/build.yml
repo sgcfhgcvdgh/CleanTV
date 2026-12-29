@@ -12,6 +12,31 @@ permissions:
   contents: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest
+
+      # Pictures of the screens the tests opened.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: app/build/screens
+          if-no-files-found: ignore
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -24,29 +49,46 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # Critics' scores (Rotten Tomatoes / Metacritic via Wikidata). Never fails the build: if
-      # Wikidata is unreachable the copy already in the repository is used.
+      # Critics' scores (Rotten Tomatoes / Metacritic via Wikidata). Gathering them takes up to 12
+      # minutes, so only the weekly build does; the others use the scores already published.
+      # Never fails the build: the copy in the repository is the fallback.
+      - name: Latest critics' scores
+        continue-on-error: true
+        run: |
+          curl -fsSL --max-time 30 -o published.json "https://github.com/${{ github.repository }}/releases/download/latest/critics.json"
+          python3 -c "import json; assert len(json.load(open('published.json'))) > 500"
+          cp published.json app/src/main/assets/critics.json
+
       - name: Refresh critics' scores
+        if: github.event_name == 'schedule'
         continue-on-error: true
         timeout-minutes: 12
         run: python3 scripts/critics.py app/src/main/assets/critics.json
 
-      - name: Test and build
+      - name: Build
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleDebug
+          ./gradlew --no-daemon assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk CleanTV.apk
           cp app/src/main/assets/critics.json critics.json
 
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: screens
-          path: app/build/screens
-          if-no-files-found: ignore
+          name: CleanTV-apk
+          path: |
+            CleanTV.apk
+            critics.json
+
+  publish:
+    needs: [test, build]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: CleanTV-apk
 
       - name: Publish APK to the "latest" release
-        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
@@ -56,8 +98,3 @@ jobs:
             CleanTV.apk
             critics.json
           make_latest: true
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: CleanTV-apk
-          path: CleanTV.apk
