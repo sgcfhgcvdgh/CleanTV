@@ -31,6 +31,9 @@ class XtreamApi(serverInput: String, private val username: String, private val p
 
     val server: String = normalizeServer(serverInput)
 
+    /** Tells one login's saved lists from another's. */
+    val account: Int get() = "$server|$username".hashCode()
+
     companion object {
         const val USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
 

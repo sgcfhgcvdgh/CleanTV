@@ -41,11 +41,12 @@ object Catalog {
     @Volatile var showsLoaded = false; private set
 
     private val byKey = HashMap<String, Title>()
-    private val movieMeta = HashMap<Int, RawMeta>()
-    private val showMeta = HashMap<Int, RawMeta>()
+    private var movieExts: Map<Int, String> = emptyMap()
+    /** Bumped by [clear], so a refresh that was under way for the old login is thrown away. */
+    private var epoch = 0
 
     @Synchronized fun title(key: String): Title? = byKey[key]
-    @Synchronized fun movieExt(streamId: Int): String = movieMeta[streamId]?.ext ?: "mp4"
+    @Synchronized fun movieExt(streamId: Int): String = movieExts[streamId] ?: "mp4"
 
     val all: List<Title> get() = movies + shows
 
@@ -87,7 +88,9 @@ object Catalog {
 
     @Synchronized
     fun clear() {
-        byKey.clear(); movieMeta.clear(); showMeta.clear()
+        epoch++
+        CatalogCache.clear()
+        byKey.clear(); movieExts = emptyMap()
         movies = emptyList(); shows = emptyList()
         movieCategories = emptyList(); showCategories = emptyList()
         moviesLoaded = false; showsLoaded = false
@@ -104,16 +107,17 @@ object Catalog {
             .filter { it.length in 3..24 }
             .distinct()
 
-    fun loadMovies(api: XtreamApi) {
+    /** Downloads one half of the library (or reads the provider's saved answer) and merges it. */
+    private fun fetch(api: XtreamApi, kind: Kind): CatalogPart {
         val meta = HashMap<Int, RawMeta>()
-        val cats = api.vodCategories()
-        val items = api.vodStreams(meta)
-        val lib = SeriesGrouper.group(cats, items)
+        val lib = if (kind == Kind.MOVIE) SeriesGrouper.group(api.vodCategories(), api.vodStreams(meta))
+        else SeriesGrouper.group(api.seriesCategories(), api.series(meta))
+        val prefix = if (kind == Kind.MOVIE) "m:" else "s:"
         val list = lib.shows.map { s ->
             val (name, yearFromName) = splitYear(s.name)
             val metas = s.seriesIds.mapNotNull { meta[it] }
             Title(
-                kind = Kind.MOVIE, key = "m:" + s.key, ref = s.key, name = name,
+                kind = kind, key = prefix + s.key, ref = s.key, name = name,
                 year = yearFromName ?: metas.firstNotNullOfOrNull { it.year },
                 poster = s.cover, backdrop = metas.firstNotNullOfOrNull { it.backdrop },
                 rating = metas.firstNotNullOfOrNull { it.rating },
@@ -126,47 +130,89 @@ object Catalog {
                 ids = s.seriesIds, order = s.order,
             )
         }
-        synchronized(this) {
-            movieMeta.clear(); movieMeta.putAll(meta)
-            byKey.keys.removeAll { it.startsWith("m:") }
-            list.forEach { byKey[it.key] = it }
-            movies = list
-            movieCategories = lib.categories
+        val ext = HashMap<Int, String>()
+        if (kind == Kind.MOVIE) for ((id, m) in meta) m.ext?.takeIf { it != "mp4" }?.let { ext[id] = it }
+        return CatalogPart(lib, list, ext)
+    }
+
+    /** Puts [part] in place. Call [reindex] afterwards. */
+    private fun adopt(kind: Kind, part: CatalogPart) {
+        val prefix = if (kind == Kind.MOVIE) "m:" else "s:"
+        byKey.keys.removeAll { it.startsWith(prefix) }
+        part.titles.forEach { byKey[it.key] = it }
+        if (kind == Kind.MOVIE) {
+            movieExts = part.ext
+            movies = part.titles
+            movieCategories = part.lib.categories
             moviesLoaded = true
-            reindex()
+        } else {
+            Shows.adopt(part.lib)
+            shows = part.titles
+            showCategories = part.lib.categories
+            showsLoaded = true
         }
     }
 
-    fun loadShows(api: XtreamApi) {
-        val meta = HashMap<Int, RawMeta>()
-        val lib = SeriesGrouper.group(api.seriesCategories(), api.series(meta))
-        Shows.adopt(lib)
-        val list = lib.shows.map { s ->
-            val (name, yearFromName) = splitYear(s.name)
-            val metas = s.seriesIds.mapNotNull { meta[it] }
-            Title(
-                kind = Kind.SHOW, key = "s:" + s.key, ref = s.key, name = name,
-                year = yearFromName ?: metas.firstNotNullOfOrNull { it.year },
-                poster = s.cover, backdrop = metas.firstNotNullOfOrNull { it.backdrop },
-                rating = metas.firstNotNullOfOrNull { it.rating },
-                genres = genresOf(metas.firstNotNullOfOrNull { it.genre }),
-                plot = metas.firstNotNullOfOrNull { it.plot },
-                tmdb = s.key.removePrefix("tmdb:").takeIf { s.key.startsWith("tmdb:") }
-                    ?: metas.firstNotNullOfOrNull { it.tmdb },
-                categoryKeys = s.categoryKeys,
-                added = metas.maxOfOrNull { it.added } ?: 0L,
-                ids = s.seriesIds, order = s.order,
-            )
-        }
+    private fun load(api: XtreamApi, kind: Kind) {
+        val started = synchronized(this) { epoch }
+        val part = fetch(api, kind)
         synchronized(this) {
-            showMeta.clear(); showMeta.putAll(meta)
-            byKey.keys.removeAll { it.startsWith("s:") }
-            list.forEach { byKey[it.key] = it }
-            shows = list
-            showCategories = lib.categories
-            showsLoaded = true
+            if (epoch != started) return
+            adopt(kind, part)
             reindex()
         }
+        // An empty answer is more likely a provider hiccup than an empty library: don't keep it.
+        if (part.titles.isNotEmpty()) CatalogCache.write(kind, api.account, part)
+    }
+
+    fun loadMovies(api: XtreamApi) = load(api, Kind.MOVIE)
+    fun loadShows(api: XtreamApi) = load(api, Kind.SHOW)
+
+    /** Opens the lists saved on this TV, if there are any. Quick: nothing is downloaded or merged. */
+    fun openSaved(api: XtreamApi) {
+        val started = synchronized(this) { epoch }
+        var films: CatalogPart? = null
+        val other = kotlin.concurrent.thread { films = runCatching { CatalogCache.read(Kind.MOVIE, api.account) }.getOrNull() }
+        val series = CatalogCache.read(Kind.SHOW, api.account)
+        other.join()
+        synchronized(this) {
+            if (epoch != started) return
+            if (!moviesLoaded) films?.let { adopt(Kind.MOVIE, it) }
+            if (!showsLoaded) series?.let { adopt(Kind.SHOW, it) }
+            if (films != null || series != null) reindex()
+        }
+    }
+
+    private val refreshing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Brings saved lists older than 12 hours up to date, one after the other. Returns true if
+     * anything you'd see changed. Blocks for as long as the provider takes.
+     */
+    fun refreshIfOld(api: XtreamApi): Boolean {
+        if (!refreshing.compareAndSet(false, true)) return false
+        var changed = false
+        try {
+            for (kind in Kind.values()) {
+                if (System.currentTimeMillis() - CatalogCache.savedAt(kind) < 12 * Net.HOUR) continue
+                val started = synchronized(this) { epoch }
+                val part = runCatching { fetch(api, kind) }.getOrNull() ?: continue
+                if (part.titles.isEmpty()) continue
+                val old = CatalogCache.read(kind, api.account)
+                synchronized(this) {
+                    if (epoch != started) return changed
+                    if (old == null || !part.sameAs(old)) {
+                        adopt(kind, part)
+                        reindex()
+                        changed = true
+                    }
+                }
+                CatalogCache.write(kind, api.account, part)
+            }
+        } finally {
+            refreshing.set(false)
+        }
+        return changed
     }
 
     /** Title matching for outside data: same TMDB id, else same name (and year when both have one). */

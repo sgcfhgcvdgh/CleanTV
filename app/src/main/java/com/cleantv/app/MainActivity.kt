@@ -347,12 +347,37 @@ class MainActivity : AppCompatActivity(), CardHost {
             }
         }
         Bg.run {
-            if (!Catalog.moviesLoaded) runCatching { Catalog.loadMovies(api) }.onFailure { movieError = it }
-            done()
+            // The lists saved on this TV open Home almost at once; fresh ones follow quietly later.
+            if (!Catalog.moviesLoaded || !Catalog.showsLoaded) runCatching { Catalog.openSaved(api) }
+            if (Catalog.moviesLoaded && Catalog.showsLoaded) {
+                remaining.set(1)
+                done()
+                handler.postDelayed({ refreshLibraryQuietly() }, 15_000)
+                return@run
+            }
+            Bg.run {
+                if (!Catalog.moviesLoaded) runCatching { Catalog.loadMovies(api) }.onFailure { movieError = it }
+                done()
+            }
+            Bg.run {
+                if (!Catalog.showsLoaded) runCatching { Catalog.loadShows(api) }.onFailure { showError = it }
+                done()
+            }
         }
-        Bg.run {
-            if (!Catalog.showsLoaded) runCatching { Catalog.loadShows(api) }.onFailure { showError = it }
-            done()
+    }
+
+    /** Fetches new films and shows behind the scenes once the saved lists are half a day old. */
+    private fun refreshLibraryQuietly() {
+        if (isFinishing || isDestroyed) return
+        val api = XtreamApi(prefs.server, prefs.username, prefs.password)
+        kotlin.concurrent.thread(name = "library-refresh") {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            val changed = runCatching { Catalog.refreshIfOld(api) }.getOrDefault(false)
+            if (changed) Bg.ui {
+                if (isFinishing || isDestroyed) return@ui
+                render(keepFocus = true)
+                loadCriticPicks()
+            }
         }
     }
 

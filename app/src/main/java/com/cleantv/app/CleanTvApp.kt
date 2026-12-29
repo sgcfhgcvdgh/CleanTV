@@ -12,6 +12,7 @@ class CleanTvApp : Application(), ImageLoaderFactory {
         super.onCreate()
         Net.init(this)
         ChannelCache.init(this)
+        CatalogCache.init(this)
         // If the app ever crashes, keep what happened so it can be shown on the next start.
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
