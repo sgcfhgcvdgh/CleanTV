@@ -8,4 +8,5 @@
     <dimen name="wide_w">228dp</dimen>
     <dimen name="wide_h">128dp</dimen>
     <dimen name="card_gap">10dp</dimen>
+    <dimen name="guide_channel_w">206dp</dimen>
 </resources>

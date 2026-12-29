@@ -1,5 +1,6 @@
 package com.cleantv.app
 
+import android.animation.ValueAnimator
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,13 +18,18 @@ import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import org.videolan.libvlc.util.VLCVideoLayout
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * Live TV: categories on the left, channels (with what's on) in the middle, a preview on the right.
+ * Live TV as a TV guide: categories on the left; on the right the programme you're on and the
+ * preview, above a grid of channels against time.
+ *  ▲ ▼           -> channels; ◀ ▶ -> earlier and later programmes; Back -> back to now
  *  OK            -> preview that channel; OK again -> full screen
  *  Hold OK       -> pick the channel up; ▲ ▼ move it, OK drops it, Back cancels
  *  ☰ Menu        -> channel options (favourite, move, full screen) or Settings
- *  ◀ on the categories -> back to the menu
+ *  ◀ from what's on now -> categories; ◀ again -> back to the menu
  */
 class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
 
@@ -37,7 +43,15 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
     private lateinit var api: XtreamApi
     private lateinit var catList: RecyclerView
     private lateinit var grid: RecyclerView
-    private lateinit var heading: TextView
+    private lateinit var infoTitle: TextView
+    private lateinit var infoMeta: TextView
+    private lateinit var infoProgress: ProgressBar
+    private lateinit var infoDesc: TextView
+    private lateinit var infoHint: TextView
+    private lateinit var day: TextView
+    private lateinit var times: TimeHeaderView
+    private val guide = GuideState()
+    private var guideAnim: ValueAnimator? = null
     private lateinit var status: TextView
     private lateinit var search: EditText
     private lateinit var firstLoad: ProgressBar
@@ -52,11 +66,6 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
     private lateinit var previewFreeze: android.widget.ImageView
     private var switching = false
     private lateinit var previewName: TextView
-    private lateinit var previewQuality: TextView
-    private lateinit var previewNow: TextView
-    private lateinit var previewProgress: ProgressBar
-    private lateinit var previewDesc: TextView
-    private lateinit var previewNext: TextView
     private var engine: LiveEngine? = null
     private var previewKey: String? = null
     private var previewStream = -1
@@ -67,6 +76,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
     /** The hold that picked a channel up is still down: its release mustn't drop it. */
     private var pickHeld = false
     private var swallowCenterUp = false
+    private var swallowBackUp = false
 
     /** The channel you were last on, to come back to with ▶. */
     private var lastChannelKey: String? = null
@@ -84,7 +94,15 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
 
         catList = findViewById(R.id.categories)
         grid = findViewById(R.id.grid)
-        heading = findViewById(R.id.heading)
+        infoTitle = findViewById(R.id.infoTitle)
+        infoMeta = findViewById(R.id.infoMeta)
+        infoProgress = findViewById(R.id.infoProgress)
+        infoDesc = findViewById(R.id.infoDesc)
+        infoHint = findViewById(R.id.infoHint)
+        day = findViewById(R.id.day)
+        times = findViewById(R.id.times)
+        times.state = guide
+        showDay(guide.window)
         status = findViewById(R.id.status)
         search = findViewById(R.id.search)
         firstLoad = findViewById(R.id.firstLoad)
@@ -94,11 +112,6 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         previewLoading = findViewById(R.id.previewLoading)
         previewFreeze = findViewById(R.id.previewFreeze)
         previewName = findViewById(R.id.previewName)
-        previewQuality = findViewById(R.id.previewQuality)
-        previewNow = findViewById(R.id.previewNow)
-        previewProgress = findViewById(R.id.previewProgress)
-        previewDesc = findViewById(R.id.previewDesc)
-        previewNext = findViewById(R.id.previewNext)
         previewExo.useController = false
         previewExo.isFocusable = false
 
@@ -112,9 +125,11 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         }
         chanAdapter = ChannelListAdapter(
             prefs,
+            guide,
             onClick = { g -> onChannelPressed(g) },
             onLongClick = { g -> pickUp(g) },
-            onFocus = { g -> lastChannelKey = g.key },
+            onFocus = { g -> lastChannelKey = g.key; showInfo(g) },
+            onGuide = { g -> if (g.key == focusedChannel()?.key) showInfo(g) },
         )
 
         catList.layoutManager = CentredLayoutManager(this)
@@ -172,10 +187,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         chanAdapter.playingKey = t.channelKey
         previewEmpty.visibility = View.GONE
         previewLoading.visibility = if (e.isReady) View.GONE else View.VISIBLE
-        Library.channel(t.channelKey)?.let { g ->
-            previewName.text = g.name
-            showPreviewGuide(g)
-        }
+        Library.channel(t.channelKey)?.let { previewName.text = "Playing: ${it.name}" }
         focusChannel(t.channelKey)
     }
 
@@ -206,11 +218,15 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         if (delay == 0L) handler.post(r) else handler.postDelayed(r, delay)
     }
 
-    /** Every minute the guide's progress bars move on and finished programmes roll over. */
+    /** Every minute the "now" line moves on and finished programmes drop off. */
     private val ticker = object : Runnable {
         override fun run() {
+            val now = System.currentTimeMillis()
+            if (guide.cursor in 1..now) guide.cursor = 0L
+            guide.window = maxOf(guide.window, GuideModel.floorHalfHour(now))
+            showDay(guide.window)
             chanAdapter.tick()
-            previewKey?.let { k -> Library.channel(k)?.let { showPreviewGuide(it) } }
+            drawGuide()
             handler.postDelayed(this, 60_000)
         }
     }
@@ -323,7 +339,8 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         currentCat = key
         if (Library.data == null) return
         val list = channelsIn(key)
-        heading.text = "${catNames[key] ?: ""}  ·  ${list.size} channels"
+        if (changed) toNow(animate = false)
+        showListInfo(catNames[key] ?: "", list.size)
         if (changed) {
             grid.animate().cancel()
             grid.alpha = 0f
@@ -344,7 +361,8 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         if (Library.data == null) return
         val words = q.lowercase().split(' ').filter { it.isNotBlank() }
         val list = Library.visible(prefs).filter { ch -> words.all { ch.name.contains(it, ignoreCase = true) } }
-        heading.text = "Search “$q”  ·  ${list.size} channels"
+        toNow(animate = false)
+        showListInfo("Search “$q”", list.size)
         chanAdapter.submit(list)
         grid.scrollToPosition(0)
         status.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
@@ -382,24 +400,116 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         val v = ChannelGrouper.playOrder(g, prefs.defaultQuality).firstOrNull() ?: g.variants.firstOrNull() ?: return
         previewStream = v.stream.id
         engine?.play(api.streamUrl(v.stream.id, prefs.useHls), prefs.useHls)
-        previewName.text = g.name
-        previewQuality.text = listOf(v.label, g.badges.takeIf { g.variants.size > 1 }).filterNotNull().joinToString("  ·  ")
-        showPreviewGuide(g)
+        previewName.text = "Playing: ${g.name}  ·  ${v.label}"
         if (first) Toast.makeText(this, "Press OK again for full screen", Toast.LENGTH_SHORT).show()
     }
 
-    private fun showPreviewGuide(g: ChannelGroup) {
-        Epg.fetch(prefs, g) { list ->
-            if (previewKey != g.key) return@fetch
-            val now = System.currentTimeMillis()
-            val cur = list.firstOrNull { it.start <= now && it.end > now }
-            val next = list.firstOrNull { it.start >= (cur?.end ?: now) }
-            previewNow.text = cur?.let { "${Epg.time(it.start)} – ${Epg.time(it.end)}   ${it.title}" } ?: if (list.isEmpty()) "No guide information" else ""
-            previewProgress.visibility = if (cur != null) View.VISIBLE else View.INVISIBLE
-            cur?.let { previewProgress.progress = Epg.progress(it, now) }
-            previewDesc.text = cur?.description ?: ""
-            previewNext.text = next?.let { "Next  ${Epg.time(it.start)}  ${it.title}" } ?: ""
+    // ------------------------------------------------------------------ the guide
+
+    /** The focused line of the guide. */
+    private fun focusedRow(): ChannelListAdapter.VH? =
+        currentFocus?.let { grid.findContainingViewHolder(it) } as? ChannelListAdapter.VH
+
+    /** The top of the screen while you're choosing a category or searching. */
+    private fun showListInfo(name: String, count: Int) {
+        if (focusedRow() != null) return
+        infoTitle.text = name
+        infoMeta.text = if (count == 1) "1 channel" else "$count channels"
+        infoProgress.visibility = View.GONE
+        infoDesc.text = ""
+        infoHint.text = if (count > 0) "▶ for the guide" else ""
+    }
+
+    /** The programme you're on, at the top of the screen. */
+    private fun showInfo(g: ChannelGroup) {
+        val now = System.currentTimeMillis()
+        val cells = focusedRow()?.takeIf { it.guideKey == g.key }?.timeline?.cells
+        val p = cells?.let { GuideModel.at(it, guide.time) }?.programme
+        val channel = listOf(g.name, g.badges).filter { it.isNotBlank() }.joinToString("  ·  ")
+        val airing = p != null && p.start <= now && p.end > now
+        if (p == null) {
+            infoTitle.text = g.name
+            infoMeta.text = g.badges
+            infoDesc.text = if (cells == null) "" else "No guide information"
+        } else {
+            infoTitle.text = p.title.ifBlank { g.name }
+            val length = "${(p.end - p.start) / 60_000} min"
+            val left = if (airing) "  ·  ${(p.end - now) / 60_000 + 1} min left" else ""
+            infoMeta.text = "${Epg.time(p.start)} – ${Epg.time(p.end)}  ·  $length$left\n$channel"
+            infoDesc.text = p.description ?: ""
         }
+        infoProgress.visibility = if (airing) View.VISIBLE else View.GONE
+        if (airing) infoProgress.progress = Epg.progress(p!!, now)
+        infoHint.text = if (p != null && !airing) "Starts at ${Epg.time(p.start)}   ·   OK: watch this channel now   ·   Back: what's on now"
+        else "OK: watch   ·   Hold OK: move channel   ·   ☰: options"
+    }
+
+    /** Redraws the times and every row for the part of the day being shown. */
+    private fun drawGuide() {
+        times.invalidate()
+        for (i in 0 until grid.childCount) grid.getChildAt(i).findViewById<View>(R.id.timeline)?.invalidate()
+    }
+
+    private fun showDay(at: Long) {
+        fun text(t: Long, pattern: String) = SimpleDateFormat(pattern, Locale.UK).format(Date(t))
+        val now = System.currentTimeMillis()
+        day.text = when (text(at, "yyyyMMdd")) {
+            text(now, "yyyyMMdd") -> "Today"
+            text(now + 24 * 3_600_000L, "yyyyMMdd") -> "Tomorrow"
+            else -> text(at, "EEE d MMM")
+        }
+    }
+
+    private fun slideGuide(to: Long, animate: Boolean = true) {
+        guideAnim?.cancel()
+        showDay(to)
+        val from = guide.window
+        if (from == to || !animate) {
+            guide.window = to
+            drawGuide()
+            return
+        }
+        guideAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 260
+            interpolator = Motion.settle
+            addUpdateListener {
+                guide.window = from + ((to - from) * (it.animatedValue as Float)).toLong()
+                drawGuide()
+            }
+            start()
+        }
+        guideTarget = to
+    }
+
+    /** Where the grid is sliding to, so quick presses add up properly. */
+    private var guideTarget = 0L
+
+    private fun goTo(cell: GuideCell) {
+        val now = System.currentTimeMillis()
+        guide.cursor = if (cell.start <= now) 0L else cell.start
+        val window = if (guideAnim?.isRunning == true) guideTarget else guide.window
+        slideGuide(GuideModel.windowFor(cell.start, window, guide.span, now))
+        focusedChannel()?.let { showInfo(it) }
+    }
+
+    private fun toNow(animate: Boolean = true) {
+        guide.cursor = 0L
+        slideGuide(GuideModel.floorHalfHour(System.currentTimeMillis()), animate)
+        focusedChannel()?.let { showInfo(it) }
+    }
+
+    private fun laterProgramme() {
+        val cells = focusedRow()?.timeline?.cells ?: return
+        GuideModel.after(cells, guide.time)?.let { goTo(it) }
+    }
+
+    /** False when you're already on what's showing now. */
+    private fun earlierProgramme(): Boolean {
+        if (guide.cursor == 0L) return false
+        val cells = focusedRow()?.timeline?.cells
+        val cell = cells?.let { GuideModel.before(it, guide.time, System.currentTimeMillis()) }
+        if (cell != null) goTo(cell) else toNow()
+        return true
     }
 
     private fun fullScreen(g: ChannelGroup) {
@@ -447,7 +557,8 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
 
     override fun onError(behindLive: Boolean) {
         previewLoading.visibility = View.GONE
-        previewNow.text = "Couldn't preview this channel. Press OK again to try full screen, which tries every version."
+        previewEmpty.text = "Couldn't preview this channel.\nPress OK again to try every version in full screen."
+        previewEmpty.visibility = View.VISIBLE
     }
 
     override fun onEnded() {
@@ -498,11 +609,8 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
 
     // ------------------------------------------------------------------ menus and keys
 
-    private fun focusedChannel(): ChannelGroup? {
-        val f = currentFocus ?: return null
-        val holder = grid.findContainingViewHolder(f) ?: return null
-        return chanAdapter.items.getOrNull(holder.bindingAdapterPosition)
-    }
+    private fun focusedChannel(): ChannelGroup? =
+        focusedRow()?.let { chanAdapter.items.getOrNull(it.bindingAdapterPosition) }
 
     private fun channelMenu(g: ChannelGroup) {
         val fav = prefs.favourites.contains(g.key)
@@ -564,16 +672,32 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
             swallowCenterUp = false
             return true
         }
+        if (swallowBackUp && code == KeyEvent.KEYCODE_BACK && !down) {
+            swallowBackUp = false
+            return true
+        }
         if (down) {
             val focus = currentFocus
             when (code) {
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (focus != null && isInside(catList, focus) && chanAdapter.itemCount > 0) {
+                    toNow(animate = false)
                     // ▶ from the categories goes back to the channel you were on.
                     val key = lastChannelKey?.takeIf { k -> chanAdapter.items.any { it.key == k } }
                     if (key != null) focusChannel(key) else grid.post {
                         val first = (grid.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition().coerceAtLeast(0)
                         grid.findViewHolderForAdapterPosition(first)?.itemView?.requestFocus()
                     }
+                    return true
+                } else if (focus != null && isInside(grid, focus)) {
+                    laterProgramme()
+                    return true
+                }
+                // The first and last channels are the ends of the grid: don't wander off into the categories.
+                KeyEvent.KEYCODE_DPAD_UP -> if (focusedRow()?.bindingAdapterPosition == 0) return true
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (focusedRow()?.bindingAdapterPosition == chanAdapter.itemCount - 1) return true
+                KeyEvent.KEYCODE_BACK -> if (guide.cursor != 0L && focusedRow() != null) {
+                    toNow()
+                    swallowBackUp = true
                     return true
                 }
                 KeyEvent.KEYCODE_MENU -> {
@@ -582,8 +706,9 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (focus != null && isInside(grid, focus)) {
-                    // ◀ from the channels always lands on the category you're in.
-                    focusCurrentCategory()
+                    // ◀ goes back a programme; from what's on now, to the category you're in.
+                    // A held ◀ stops at now rather than running on into the menu.
+                    if (!earlierProgramme() && event.repeatCount == 0) focusCurrentCategory()
                     return true
                 } else if (focus != null && (isInside(catList, focus) || focus === search ||
                         focus.id == R.id.settings)) {

@@ -8,10 +8,13 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * Now-and-next guide for live channels, fetched per channel as it comes on screen and kept
+ * The TV guide for live channels, fetched per channel as it comes on screen and kept
  * until its programmes have finished.
  */
 object Epg {
+    /** Programmes to ask for per channel: enough to scroll well into the evening. */
+    private const val AHEAD = 16
+
     private val pool = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
     private val cache = HashMap<Int, List<Programme>>()
@@ -44,11 +47,11 @@ object Epg {
         }
         pool.execute {
             val api = XtreamApi(prefs.server, prefs.username, prefs.password)
-            var list = runCatching { api.shortEpg(id) }.getOrDefault(emptyList())
+            var list = runCatching { api.shortEpg(id, AHEAD) }.getOrDefault(emptyList())
             // Some panels only carry the guide on one quality of a channel.
             if (list.isEmpty()) {
                 val other = g.variants.drop(1).firstOrNull()?.stream?.id
-                if (other != null) list = runCatching { api.shortEpg(other) }.getOrDefault(emptyList())
+                if (other != null) list = runCatching { api.shortEpg(other, AHEAD) }.getOrDefault(emptyList())
             }
             val callbacks: List<(List<Programme>) -> Unit>
             synchronized(this) {

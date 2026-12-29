@@ -4,7 +4,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
-import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
@@ -88,12 +87,15 @@ class CategoryAdapter(
     }
 }
 
-/** Live TV as a list: logo, name and qualities, then what's on now (with progress) and next. */
+/** The guide grid: each line is a channel and its programmes, drawn to the same time scale. */
 class ChannelListAdapter(
     private val prefs: Prefs,
+    private val guide: GuideState,
     private val onClick: (ChannelGroup) -> Unit,
     private val onLongClick: (ChannelGroup) -> Unit,
     private val onFocus: (ChannelGroup) -> Unit = {},
+    /** A channel's programmes have arrived or moved on. */
+    private val onGuide: (ChannelGroup) -> Unit = {},
 ) : RecyclerView.Adapter<ChannelListAdapter.VH>() {
 
     var items: List<ChannelGroup> = emptyList()
@@ -115,7 +117,7 @@ class ChannelListAdapter(
         if (i >= 0) notifyItemChanged(i)
     }
 
-    /** The channel picked up for moving (drawn with an ember border and move hint). */
+    /** The channel picked up for moving (drawn with an orange outline and move hint). */
     var pickedKey: String? = null
         set(v) { val old = field; field = v; refresh(old); refresh(v) }
 
@@ -132,25 +134,22 @@ class ChannelListAdapter(
         notifyItemMoved(from, to)
     }
 
-    /** Moves the progress bars and rolls over to the next programme. */
+    /** Drops finished programmes and moves the "now" line. */
     fun tick() = notifyItemRangeChanged(0, items.size, GUIDE)
 
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val logo: ImageView = v.findViewById(R.id.logo)
         val name: TextView = v.findViewById(R.id.name)
-        val badges: TextView = v.findViewById(R.id.badges)
         val fav: TextView = v.findViewById(R.id.fav)
-        val nowTime: TextView = v.findViewById(R.id.nowTime)
-        val nowTitle: TextView = v.findViewById(R.id.nowTitle)
-        val nowProgress: ProgressBar = v.findViewById(R.id.nowProgress)
-        val next: TextView = v.findViewById(R.id.next)
+        val timeline: TimelineView = v.findViewById(R.id.timeline)
         val moveHint: TextView = v.findViewById(R.id.moveHint)
-        val guideBox: View = v.findViewById(R.id.guideBox)
         var key: String? = null
+        /** The channel whose programmes the row is showing. */
+        var guideKey: String? = null
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
-        VH(LayoutInflater.from(parent.context).inflate(R.layout.item_channel_row, parent, false))
+        VH(LayoutInflater.from(parent.context).inflate(R.layout.item_channel_row, parent, false)).also { it.timeline.state = guide }
 
     override fun getItemCount() = items.size
 
@@ -163,13 +162,10 @@ class ChannelListAdapter(
         holder.key = g.key
         holder.name.text = g.name
         val picked = g.key == pickedKey
-        holder.itemView.setBackgroundResource(if (picked) R.drawable.bg_tile_picked else R.drawable.bg_tile)
+        if (picked) holder.itemView.setBackgroundResource(R.drawable.bg_tile_picked) else holder.itemView.background = null
         holder.moveHint.visibility = if (picked) View.VISIBLE else View.GONE
-        holder.guideBox.visibility = if (picked) View.GONE else View.VISIBLE
-        holder.itemView.scaleX = if (picked) 1.03f else 1f
-        holder.itemView.scaleY = holder.itemView.scaleX
+        holder.timeline.visibility = if (picked) View.GONE else View.VISIBLE
         holder.name.setTextColor(ContextCompat.getColor(holder.itemView.context, if (g.key == playingKey) R.color.accent else R.color.text))
-        holder.badges.text = g.badges
         holder.fav.visibility = if (prefs.favourites.contains(g.key)) View.VISIBLE else View.GONE
         if (g.icon != null) {
             holder.logo.load(g.icon) {
@@ -182,52 +178,29 @@ class ChannelListAdapter(
         }
         holder.itemView.setOnClickListener { onClick(g) }
         holder.itemView.setOnLongClickListener { onLongClick(g); true }
-        holder.itemView.setOnFocusChangeListener { v, hasFocus ->
-            val s = if (g.key == pickedKey) 1.03f else if (hasFocus) 1.02f else 1f
-            v.animate().scaleX(s).scaleY(s).setDuration(160).setInterpolator(Motion.settle).start()
+        holder.timeline.active = holder.itemView.isFocused
+        holder.itemView.setOnFocusChangeListener { _, hasFocus ->
+            holder.timeline.active = hasFocus
             if (hasFocus) onFocus(g)
         }
         bindGuide(holder, g)
     }
 
     private fun bindGuide(h: VH, g: ChannelGroup) {
-        val id = Epg.streamOf(g)
-        val cached = id?.let { Epg.cached(it) }
-        if (cached != null) {
-            showGuide(h, cached)
+        val known = Epg.streamOf(g)?.let { Epg.cached(it) }
+        if (known != null) {
+            showGuide(h, g, known)
             return
         }
-        h.nowTime.text = ""
-        h.nowTitle.text = ""
-        h.nowProgress.visibility = View.INVISIBLE
-        h.next.text = ""
-        Epg.fetch(prefs, g) { list -> if (h.key == g.key) showGuide(h, list) }
+        // While a fresh guide is on its way, a row that already has one keeps showing it.
+        if (h.guideKey != g.key) h.timeline.cells = null
+        Epg.fetch(prefs, g) { list -> if (h.key == g.key) showGuide(h, g, list) }
     }
 
-    private fun showGuide(h: VH, list: List<Programme>) {
-        val now = System.currentTimeMillis()
-        val cur = list.firstOrNull { it.start <= now && it.end > now }
-        val next = list.firstOrNull { it.start >= (cur?.end ?: now) }
-        if (cur == null && next == null) {
-            h.nowTime.text = ""
-            h.nowTitle.text = "No guide information"
-            h.nowTitle.setTextColor(ContextCompat.getColor(h.itemView.context, R.color.faint))
-            h.nowProgress.visibility = View.INVISIBLE
-            h.next.text = ""
-            return
-        }
-        h.nowTitle.setTextColor(ContextCompat.getColor(h.itemView.context, R.color.text))
-        if (cur != null) {
-            h.nowTime.text = "${Epg.time(cur.start)} – ${Epg.time(cur.end)}"
-            h.nowTitle.text = cur.title
-            h.nowProgress.visibility = View.VISIBLE
-            h.nowProgress.progress = Epg.progress(cur, now)
-        } else {
-            h.nowTime.text = ""
-            h.nowTitle.text = "Off air"
-            h.nowProgress.visibility = View.INVISIBLE
-        }
-        h.next.text = next?.let { "Next  ${Epg.time(it.start)}  ${it.title}" } ?: ""
+    private fun showGuide(h: VH, g: ChannelGroup, list: List<Programme>) {
+        h.guideKey = g.key
+        h.timeline.cells = GuideModel.cells(list, System.currentTimeMillis())
+        onGuide(g)
     }
 
     private object GUIDE
