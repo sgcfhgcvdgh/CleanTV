@@ -67,7 +67,7 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
     private lateinit var toast: TextView
     private lateinit var listPanel: LinearLayout
     private lateinit var channelList: RecyclerView
-    private lateinit var listAdapter: ChannelListAdapter
+    private lateinit var listAdapter: NowNextAdapter
 
     private var engine: LiveEngine? = null
     /** Which engine this session uses (starts from Settings, may switch itself). */
@@ -145,7 +145,7 @@ class PlayerActivity : AppCompatActivity(), LiveEngine.Listener {
         if (keys.isEmpty()) keys = listOf(g.key)
         index = keys.indexOf(key).coerceAtLeast(0)
 
-        listAdapter = ChannelListAdapter(
+        listAdapter = NowNextAdapter(
             prefs,
             onClick = { ch ->
                 hideList()
