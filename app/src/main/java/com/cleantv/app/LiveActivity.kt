@@ -148,7 +148,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         // The categories step back while you're in the guide.
         val sidebar = findViewById<View>(R.id.sidebar)
         sidebar.viewTreeObserver.addOnGlobalFocusChangeListener { _, now ->
-            if (now != null) sidebar.animate().alpha(if (isInside(sidebar, now)) 1f else 0.5f)
+            if (now != null) sidebar.animate().alpha(if (isInside(sidebar, now)) 1f else 0.6f)
                 .setDuration(220).setInterpolator(Motion.settle).start()
         }
 

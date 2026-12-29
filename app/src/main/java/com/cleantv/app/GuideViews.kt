@@ -116,7 +116,7 @@ class TimelineView(context: Context, attrs: AttributeSet?) : View(context, attrs
                 canvas.drawRoundRect(left, 0f, minOf(nowX, right), height.toFloat(), radius, radius, block)
             }
             // The line for now runs behind the names, so they stay readable.
-            if (nowX in left..right) canvas.drawRect(nowX, 0f, nowX + gap, height.toFloat(), line)
+            if (i != chosen && nowX in left..right) canvas.drawRect(nowX, 0f, nowX + gap, height.toFloat(), line)
             val room = right - left - pad * 2
             if (room < pad * 2) continue
             label.color = when {

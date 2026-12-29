@@ -66,7 +66,17 @@ class LiveScreenTest {
         InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         val a = Robolectric.buildActivity(LiveActivity::class.java).setup().get()
         fun press(code: Int) {
-            a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            // On a TV the system moves the focus when the screen doesn't use an arrow itself.
+            if (!a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))) {
+                val way = when (code) {
+                    KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+                    KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+                    KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+                    else -> 0
+                }
+                if (way != 0) a.window.currentFocus?.focusSearch(way)?.requestFocus(way)
+            }
             a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
             settle()
         }
