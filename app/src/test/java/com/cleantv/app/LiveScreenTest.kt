@@ -35,8 +35,8 @@ class LiveScreenTest {
             "One HD", "Two FHD", "Three HD", "News 24", "Sports Main Event Football and Cricket Extra Channel", "Movies Premiere",
             "Drama", "Comedy Central Extra +1", "Documentary World", "Kids", "Music Hits", "Arts",
         )
-        val cats = listOf(Category("1", "Entertainment"), Category("2", "Sports"))
-        val lib = ChannelGrouper.group(cats, names.mapIndexed { i, n -> Stream(i + 1, n, if (i == 4) "2" else "1", null, i) })
+        val cats = listOf(Category("1", "Entertainment"), Category("2", "Entertainment HD"))
+        val lib = ChannelGrouper.group(cats, names.mapIndexed { i, n -> Stream(i + 1, n, if (i == 4) "2" else "1", "http://127.0.0.1:9/$i.png", i) })
         ChannelCache.write(lib)
         val now = System.currentTimeMillis()
         val base = GuideModel.floorHalfHour(now)
@@ -78,13 +78,12 @@ class LiveScreenTest {
         }
         fun title() = a.findViewById<TextView>(R.id.infoTitle).text.toString()
         val grid = a.findViewById<RecyclerView>(R.id.grid)
-        fun row() = a.currentFocus?.let { grid.findContainingViewHolder(it) }?.bindingAdapterPosition ?: -1
+        fun row() = a.window.currentFocus?.let { grid.findContainingViewHolder(it) }?.bindingAdapterPosition ?: -1
 
         settle()
         shot("1-categories")
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        shot("2-now")
-        assertEquals("▶ goes into the guide, not ${a.currentFocus} of ${grid.childCount} rows, touch ${grid.isInTouchMode}", 0, row())
+        assertEquals("▶ goes into the guide, not ${a.window.currentFocus} of ${grid.childCount} rows, touch ${grid.isInTouchMode}", 0, row())
         val first = title()
         shot("2-now")
         press(KeyEvent.KEYCODE_DPAD_UP)
@@ -98,7 +97,7 @@ class LiveScreenTest {
         press(KeyEvent.KEYCODE_BACK)
         assertTrue("Back returns to now without leaving", !a.isFinishing && row() == 1)
         repeat(3) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
-        val name = a.currentFocus!!.findViewById<TextView>(R.id.name)
+        val name = a.window.currentFocus!!.findViewById<TextView>(R.id.name)
         assertTrue("long names are never cut", (0 until name.lineCount).all { name.layout.getEllipsisCount(it) == 0 } && name.height >= name.layout.height)
         shot("4-long-name")
         press(KeyEvent.KEYCODE_DPAD_LEFT)

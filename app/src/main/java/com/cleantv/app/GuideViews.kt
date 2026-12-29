@@ -1,5 +1,6 @@
 package com.cleantv.app
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -9,6 +10,7 @@ import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.View
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 
 /** What part of the day the grid shows and which time you're on. Shared by every row. */
 class GuideState {
@@ -31,18 +33,38 @@ class TimelineView(context: Context, attrs: AttributeSet?) : View(context, attrs
         set(v) { field = v; invalidate() }
     /** True while this channel has the focus: the programme you're on is lit up. */
     var active = false
-        set(v) { field = v; invalidate() }
+        set(v) {
+            if (field == v) return
+            field = v
+            if (v) light() else { glow = 0f; invalidate() }
+        }
+
+    /** How far the light on the chosen programme has come up, 0 to 1. */
+    private var glow = 0f
+    private var glowAnim: ValueAnimator? = null
+
+    /** The light comes up softly on the programme you've moved to. */
+    fun light() {
+        glowAnim?.cancel()
+        glowAnim = ValueAnimator.ofFloat(0.25f, 1f).apply {
+            duration = 180
+            interpolator = Motion.settle
+            addUpdateListener { glow = if (active) it.animatedValue as Float else 0f; invalidate() }
+            start()
+        }
+    }
 
     private val gap = Motion.dp(this, 2f).toFloat()
     private val pad = Motion.dp(this, 10f).toFloat()
-    private val radius = Motion.dp(this, 3f).toFloat()
+    private val radius = Motion.dp(this, 4f).toFloat()
     private val block = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint().apply { color = shade(R.color.accent) }
     private val label = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, resources.displayMetrics)
     }
-    private val onNow = shade(R.color.card)
-    private val later = shade(R.color.panel)
+    private val onNow = shade(R.color.guide_now)
+    private val gone = shade(R.color.guide_gone)
+    private val later = shade(R.color.guide_later)
     private val lit = shade(R.color.text)
     private val litText = shade(R.color.bg)
     private val text = shade(R.color.text)
@@ -85,14 +107,20 @@ class TimelineView(context: Context, attrs: AttributeSet?) : View(context, attrs
             val right = minOf(width.toFloat(), (c.end - s.window) * scale - gap)
             if (right - left < 1f) continue
             val airing = c.start <= now && c.end > now
-            block.color = if (i == chosen) lit else if (airing) onNow else later
+            val base = if (airing) onNow else later
+            block.color = if (i == chosen) ColorUtils.blendARGB(base, lit, glow) else base
             canvas.drawRoundRect(left, 0f, right, height.toFloat(), radius, radius, block)
+            // How much of it has already gone.
+            if (airing && i != chosen && nowX > left) {
+                block.color = gone
+                canvas.drawRoundRect(left, 0f, minOf(nowX, right), height.toFloat(), radius, radius, block)
+            }
             // The line for now runs behind the names, so they stay readable.
             if (nowX in left..right) canvas.drawRect(nowX, 0f, nowX + gap, height.toFloat(), line)
             val room = right - left - pad * 2
             if (room < pad * 2) continue
             label.color = when {
-                i == chosen -> litText
+                i == chosen -> ColorUtils.blendARGB(text, litText, glow)
                 c.programme == null -> faint
                 airing -> text
                 else -> muted

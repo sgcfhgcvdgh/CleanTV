@@ -17,6 +17,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import coil.load
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -43,6 +44,8 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
     private lateinit var api: XtreamApi
     private lateinit var catList: RecyclerView
     private lateinit var grid: RecyclerView
+    private lateinit var infoLogoBox: View
+    private lateinit var infoLogo: android.widget.ImageView
     private lateinit var infoTitle: TextView
     private lateinit var infoMeta: TextView
     private lateinit var infoProgress: ProgressBar
@@ -94,6 +97,8 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
 
         catList = findViewById(R.id.categories)
         grid = findViewById(R.id.grid)
+        infoLogoBox = findViewById(R.id.infoLogoBox)
+        infoLogo = findViewById(R.id.infoLogo)
         infoTitle = findViewById(R.id.infoTitle)
         infoMeta = findViewById(R.id.infoMeta)
         infoProgress = findViewById(R.id.infoProgress)
@@ -139,6 +144,13 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         grid.layoutManager = CentredLayoutManager(this)
         grid.itemAnimator = null
         grid.adapter = chanAdapter
+
+        // The categories step back while you're in the guide.
+        val sidebar = findViewById<View>(R.id.sidebar)
+        sidebar.viewTreeObserver.addOnGlobalFocusChangeListener { _, now ->
+            if (now != null) sidebar.animate().alpha(if (isInside(sidebar, now)) 1f else 0.5f)
+                .setDuration(220).setInterpolator(Motion.settle).start()
+        }
 
         findViewById<View>(R.id.settings).setOnClickListener { SettingsDialog.show(this) { onSettingsChanged() } }
 
@@ -187,7 +199,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         chanAdapter.playingKey = t.channelKey
         previewEmpty.visibility = View.GONE
         previewLoading.visibility = if (e.isReady) View.GONE else View.VISIBLE
-        Library.channel(t.channelKey)?.let { previewName.text = "Playing: ${it.name}" }
+        Library.channel(t.channelKey)?.let { showPlaying(it.name) }
         focusChannel(t.channelKey)
     }
 
@@ -400,7 +412,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         val v = ChannelGrouper.playOrder(g, prefs.defaultQuality).firstOrNull() ?: g.variants.firstOrNull() ?: return
         previewStream = v.stream.id
         engine?.play(api.streamUrl(v.stream.id, prefs.useHls), prefs.useHls)
-        previewName.text = "Playing: ${g.name}  ·  ${v.label}"
+        showPlaying("${g.name}  ·  ${v.label}")
         if (first) Toast.makeText(this, "Press OK again for full screen", Toast.LENGTH_SHORT).show()
     }
 
@@ -408,11 +420,12 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
 
     /** The focused line of the guide. */
     private fun focusedRow(): ChannelListAdapter.VH? =
-        currentFocus?.let { grid.findContainingViewHolder(it) } as? ChannelListAdapter.VH
+        window.currentFocus?.let { grid.findContainingViewHolder(it) } as? ChannelListAdapter.VH
 
     /** The top of the screen while you're choosing a category or searching. */
     private fun showListInfo(name: String, count: Int) {
         if (focusedRow() != null) return
+        infoLogoBox.visibility = View.GONE
         infoTitle.text = name
         infoMeta.text = if (count == 1) "1 channel" else "$count channels"
         infoProgress.visibility = View.GONE
@@ -425,6 +438,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         val now = System.currentTimeMillis()
         val cells = focusedRow()?.takeIf { it.guideKey == g.key }?.timeline?.cells
         val p = cells?.let { GuideModel.at(it, guide.time) }?.programme
+        showLogo(g)
         val channel = listOf(g.name, g.badges).filter { it.isNotBlank() }.joinToString("  ·  ")
         val airing = p != null && p.start <= now && p.end > now
         if (p == null) {
@@ -444,6 +458,17 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         else "OK: watch   ·   Hold OK: move channel   ·   ☰: options"
     }
 
+    private var logoOf: String? = null
+
+    private fun showLogo(g: ChannelGroup) {
+        infoLogoBox.visibility = if (g.icon == null) View.GONE else View.VISIBLE
+        if (g.icon == null || logoOf == g.icon) return
+        logoOf = g.icon
+        infoLogo.load(g.icon) {
+            error(R.drawable.ic_tv)
+        }
+    }
+
     /** Redraws the times and every row for the part of the day being shown. */
     private fun drawGuide() {
         times.invalidate()
@@ -457,7 +482,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
             text(now, "yyyyMMdd") -> "Today"
             text(now + 24 * 3_600_000L, "yyyyMMdd") -> "Tomorrow"
             else -> text(at, "EEE d MMM")
-        }
+        } + "   ${Epg.time(now)}"
     }
 
     private fun slideGuide(to: Long, animate: Boolean = true) {
@@ -488,6 +513,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         val now = System.currentTimeMillis()
         guide.cursor = if (cell.start <= now) 0L else cell.start
         val window = if (guideAnim?.isRunning == true) guideTarget else guide.window
+        focusedRow()?.timeline?.light()
         slideGuide(GuideModel.windowFor(cell.start, window, guide.span, now))
         focusedChannel()?.let { showInfo(it) }
     }
@@ -510,6 +536,11 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
         val cell = cells?.let { GuideModel.before(it, guide.time, System.currentTimeMillis()) }
         if (cell != null) goTo(cell) else toNow()
         return true
+    }
+
+    private fun showPlaying(what: String) {
+        previewName.text = what
+        previewName.visibility = View.VISIBLE
     }
 
     private fun fullScreen(g: ChannelGroup) {
@@ -677,7 +708,7 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
             return true
         }
         if (down) {
-            val focus = currentFocus
+            val focus = window.currentFocus
             when (code) {
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (focus != null && isInside(catList, focus) && chanAdapter.itemCount > 0) {
                     toNow(animate = false)

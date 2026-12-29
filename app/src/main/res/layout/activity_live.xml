@@ -5,10 +5,11 @@
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@color/bg" android:orientation="horizontal"
     android:paddingStart="28dp" android:paddingTop="20dp"
-    android:paddingEnd="28dp" android:paddingBottom="12dp">
+    android:paddingEnd="28dp" android:paddingBottom="0dp">
 
     <!-- Categories -->
     <LinearLayout
+        android:id="@+id/sidebar"
         android:layout_width="172dp" android:layout_height="match_parent"
         android:orientation="vertical">
 
@@ -44,6 +45,7 @@
         <TextView
             android:id="@+id/settings"
             android:layout_width="match_parent" android:layout_height="44dp"
+            android:layout_marginBottom="14dp"
             android:layout_marginTop="8dp" android:background="@drawable/bg_item"
             android:clickable="true" android:focusable="true" android:gravity="center_vertical"
             android:paddingStart="14dp" android:text="Settings"
@@ -57,8 +59,20 @@
 
         <!-- The programme you're on, and the channel that's playing. -->
         <LinearLayout
-            android:layout_width="match_parent" android:layout_height="162dp"
+            android:layout_width="match_parent" android:layout_height="168dp"
             android:orientation="horizontal">
+
+            <FrameLayout
+                android:id="@+id/infoLogoBox"
+                android:layout_width="104dp" android:layout_height="72dp"
+                android:layout_marginTop="4dp" android:layout_marginEnd="18dp"
+                android:background="@drawable/bg_card" android:visibility="gone">
+
+                <ImageView
+                    android:id="@+id/infoLogo"
+                    android:layout_width="match_parent" android:layout_height="match_parent"
+                    android:importantForAccessibility="no" android:padding="12dp" android:scaleType="fitCenter" />
+            </FrameLayout>
 
             <LinearLayout
                 android:layout_width="0dp" android:layout_height="match_parent"
@@ -68,7 +82,8 @@
                     android:id="@+id/infoTitle"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:ellipsize="end" android:maxLines="2"
-                    android:textColor="@color/text" android:textSize="21sp" android:textStyle="bold" />
+                    android:letterSpacing="-0.01"
+                    android:textColor="@color/text" android:textSize="24sp" android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/infoMeta"
@@ -99,12 +114,12 @@
 
             <!-- OK on a channel plays it here; OK again goes full screen. -->
             <LinearLayout
-                android:layout_width="232dp" android:layout_height="match_parent"
+                android:layout_width="272dp" android:layout_height="match_parent"
                 android:orientation="vertical">
 
                 <FrameLayout
                     android:id="@+id/previewBox"
-                    android:layout_width="232dp" android:layout_height="131dp"
+                    android:layout_width="272dp" android:layout_height="153dp"
                     android:background="@drawable/bg_card">
 
                     <org.videolan.libvlc.util.VLCVideoLayout
@@ -132,19 +147,22 @@
                         android:text="Press OK on a channel to preview it here.\nPress OK again for full screen."
                         android:textColor="@color/muted" android:textSize="12sp" />
 
+                    <!-- What's playing, over the foot of the picture. -->
+                    <TextView
+                        android:id="@+id/previewName"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:layout_gravity="bottom" android:background="@drawable/scrim_caption"
+                        android:ellipsize="end" android:maxLines="2"
+                        android:paddingStart="10dp" android:paddingTop="16dp" android:paddingEnd="10dp" android:paddingBottom="7dp"
+                        android:fontFamily="sans-serif-medium" android:textColor="@color/text" android:textSize="12sp"
+                        android:visibility="gone" />
+
                     <ProgressBar
                         android:id="@+id/previewLoading"
                         android:layout_width="32dp" android:layout_height="32dp"
                         android:layout_gravity="center" android:indeterminateTint="@color/accent"
                         android:visibility="gone" />
                 </FrameLayout>
-
-                <TextView
-                    android:id="@+id/previewName"
-                    android:layout_width="match_parent" android:layout_height="0dp"
-                    android:layout_marginTop="2dp" android:layout_weight="1"
-                    android:ellipsize="end" android:maxLines="2" android:includeFontPadding="false"
-                    android:textColor="@color/accent" android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -171,9 +189,18 @@
             android:layout_marginTop="40dp" android:gravity="center"
             android:textColor="@color/muted" android:textSize="16sp" android:visibility="gone" />
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/grid"
+        <FrameLayout
             android:layout_width="match_parent" android:layout_height="0dp"
-            android:layout_marginTop="4dp" android:layout_weight="1" />
+            android:layout_marginTop="4dp" android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/grid"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:clipToPadding="false" android:paddingBottom="44dp" />
+
+            <View
+                android:layout_width="match_parent" android:layout_height="52dp"
+                android:layout_gravity="bottom" android:background="@drawable/fade_down" />
+        </FrameLayout>
     </LinearLayout>
 </LinearLayout>
