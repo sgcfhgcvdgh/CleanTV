@@ -117,11 +117,11 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
             onFocus = { g -> lastChannelKey = g.key },
         )
 
-        catList.layoutManager = LinearLayoutManager(this)
+        catList.layoutManager = CentredLayoutManager(this)
         catList.itemAnimator = null
         catList.adapter = catAdapter
 
-        grid.layoutManager = LinearLayoutManager(this)
+        grid.layoutManager = CentredLayoutManager(this)
         grid.itemAnimator = null
         grid.adapter = chanAdapter
 
@@ -319,12 +319,19 @@ class LiveActivity : AppCompatActivity(), LiveEngine.Listener {
     }
 
     private fun showCategory(key: String, resetScroll: Boolean) {
+        val changed = key != currentCat
         currentCat = key
         if (Library.data == null) return
         val list = channelsIn(key)
         heading.text = "${catNames[key] ?: ""}  ·  ${list.size} channels"
+        if (changed) {
+            grid.animate().cancel()
+            grid.alpha = 0f
+        }
         chanAdapter.submit(list)
         if (resetScroll) grid.scrollToPosition(0)
+        // The new channels fade in once they're laid out, instead of snapping into place.
+        if (changed) grid.post { grid.animate().alpha(1f).setDuration(200).setInterpolator(Motion.settle).start() }
         if (list.isEmpty() && key == FAV) {
             status.visibility = View.VISIBLE
             status.text = "No favourites yet.\nPress ☰ on any channel to add it here."

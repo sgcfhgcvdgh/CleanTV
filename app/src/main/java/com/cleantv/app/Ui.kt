@@ -48,12 +48,20 @@ object Motion {
         v.animate().alpha(1f).translationY(0f).setStartDelay(delay).setDuration(420).setInterpolator(settle).start()
     }
 
-    /** Swaps a text with a quick fade. */
-    fun swapText(tv: TextView, text: CharSequence?) {
-        if (tv.text?.toString() == text?.toString()) return
+    /** Swaps a text with a quick fade. [onSwap] runs at the moment the old text is gone. */
+    fun swapText(tv: TextView, text: CharSequence?, onSwap: (() -> Unit)? = null) {
+        // Mid-swap, compare with the text on its way in, not the one fading out.
+        val goal = tv.getTag(R.id.heroTitle) as? String ?: tv.text?.toString()
+        if (goal == text?.toString().orEmpty()) {
+            onSwap?.invoke()
+            return
+        }
         tv.animate().cancel()
+        tv.setTag(R.id.heroTitle, text?.toString().orEmpty())
         tv.animate().alpha(0f).setDuration(110).withEndAction {
+            tv.setTag(R.id.heroTitle, null)
             tv.text = text
+            onSwap?.invoke()
             // Invisible, not gone: the line keeps its space so the layout never shifts.
             tv.visibility = if (text.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
             tv.animate().alpha(1f).setDuration(220).setInterpolator(settle).start()
@@ -91,9 +99,30 @@ class KeylineLayoutManager(context: Context, orientation: Int) : LinearLayoutMan
             extraLayoutSpace[0] = width / 4
             extraLayoutSpace[1] = width / 2
         } else {
-            extraLayoutSpace[0] = 0
+            // The row above too: without it, going up a row would jump instead of glide.
+            extraLayoutSpace[0] = height / 3
             extraLayoutSpace[1] = height / 3
         }
+    }
+}
+
+/**
+ * A plain list that keeps the focused line near the middle and glides under it, rather than
+ * jerking a line at a time once you reach the edge.
+ */
+class CentredLayoutManager(context: Context) : LinearLayoutManager(context) {
+    override fun requestChildRectangleOnScreen(
+        parent: RecyclerView, child: View, rect: Rect, immediate: Boolean, focusedChildVisible: Boolean,
+    ): Boolean {
+        val delta = (getDecoratedTop(child) + getDecoratedBottom(child)) / 2 - height / 2
+        if (delta == 0) return false
+        if (immediate) parent.scrollBy(0, delta) else parent.smoothScrollBy(0, delta, Motion.scroll)
+        return true
+    }
+
+    override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
+        extraLayoutSpace[0] = height / 4
+        extraLayoutSpace[1] = height / 4
     }
 }
 
@@ -318,6 +347,7 @@ object Rows {
     fun dim(rows: RecyclerView, focus: View?, idle: Float) {
         val focusedRow = (0 until rows.childCount).map { rows.getChildAt(it) }.firstOrNull { isIn(it, focus) }
         val focusedPos = focusedRow?.let { rows.getChildAdapterPosition(it) } ?: -1
+        (rows.adapter as? RowsAdapter)?.focusedRow = focusedPos
         for (i in 0 until rows.childCount) {
             val child = rows.getChildAt(i)
             val pos = rows.getChildAdapterPosition(child)
@@ -415,6 +445,15 @@ class RowsAdapter(private val host: CardHost) : RecyclerView.Adapter<RowsAdapter
 
     override fun getItemId(position: Int): Long = rows[position].id.hashCode().toLong()
 
+    /** The row you're on (-1: none). Rows above it stay hidden, out of the billboard's way. */
+    var focusedRow = -1
+
+    override fun onViewAttachedToWindow(h: VH) {
+        val pos = h.bindingAdapterPosition
+        h.itemView.animate().cancel()
+        h.itemView.alpha = if (pos in 0 until focusedRow) 0f else 1f
+    }
+
     private val scrollState = HashMap<String, Parcelable?>()
     private val pool = RecyclerView.RecycledViewPool().apply {
         setMaxRecycledViews(0, 30); setMaxRecycledViews(1, 20); setMaxRecycledViews(2, 16)
@@ -424,7 +463,10 @@ class RowsAdapter(private val host: CardHost) : RecyclerView.Adapter<RowsAdapter
         val sameRows = rows.map { it.id } == list.map { it.id }
         rows = list
         // Same rows in the same order: refresh their cards in place so nothing jumps.
-        if (sameRows && list.isNotEmpty()) notifyItemRangeChanged(0, list.size, REFRESH) else notifyDataSetChanged()
+        if (sameRows && list.isNotEmpty()) notifyItemRangeChanged(0, list.size, REFRESH) else {
+            focusedRow = -1
+            notifyDataSetChanged()
+        }
     }
 
     /** Replaces one row's cards in place (e.g. live scores refreshing) without moving focus. */

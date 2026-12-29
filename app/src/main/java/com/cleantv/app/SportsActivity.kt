@@ -207,6 +207,10 @@ class SportsActivity : AppCompatActivity(), CardHost {
             // Scores changed but nothing moved: refresh in place so focus stays put.
             rows.forEach { rowsAdapter.update(it) }
         } else {
+            if (!quiet) {
+                rowsView.animate().cancel()
+                rowsView.alpha = 0f
+            }
             // Stable ids keep focus on the same card while rows are added around it.
             rowsAdapter.submit(rows)
             if (!quiet) rowsView.scrollToPosition(0)

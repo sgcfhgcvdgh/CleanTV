@@ -10,7 +10,7 @@
         <item name="android:windowAnimationStyle">@style/Transitions</item>
     </style>
 
-    <!-- Screens open with a short fade-and-settle and close with a fade back. -->
+    <!-- Screens cross-fade: the new one fades in on top, and fades away again on Back. -->
     <style name="Transitions" parent="@android:style/Animation.Activity">
         <item name="android:activityOpenEnterAnimation">@anim/screen_in</item>
         <item name="android:activityOpenExitAnimation">@anim/screen_behind</item>

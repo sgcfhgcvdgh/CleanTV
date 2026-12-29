@@ -2,6 +2,7 @@ package com.cleantv.app
 
 import android.animation.ValueAnimator
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -230,25 +231,45 @@ class MainActivity : AppCompatActivity(), CardHost {
     private fun setRailOpen(open: Boolean) {
         if (railOpen == open) return
         railOpen = open
-        val from = rail.layoutParams.width
-        val to = resources.getDimensionPixelSize(if (open) R.dimen.rail_open else R.dimen.rail_closed)
+        val closed = resources.getDimensionPixelSize(R.dimen.rail_closed)
+        val full = resources.getDimensionPixelSize(R.dimen.rail_open)
+        val from = rail.clipBounds?.width() ?: if (open) closed else full
         railAnim?.cancel()
-        railAnim = ValueAnimator.ofInt(from, to).apply {
-            duration = 280
+        // The menu is laid out once at full width and uncovered from the left; resizing it on
+        // every frame made the whole page lay itself out again and stutter.
+        setRailWidth(full)
+        rail.clipBounds = Rect(0, 0, from, root.height)
+        railAnim = ValueAnimator.ofInt(from, if (open) full else closed).apply {
+            duration = 260
             interpolator = Motion.settle
-            addUpdateListener {
-                rail.layoutParams.width = it.animatedValue as Int
-                rail.requestLayout()
-            }
+            addUpdateListener { rail.clipBounds = Rect(0, 0, it.animatedValue as Int, root.height) }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (cancelled) return
+                    rail.clipBounds = null
+                    if (!open) {
+                        setRailWidth(closed)
+                        rail.setBackgroundResource(R.drawable.bg_rail)
+                    }
+                }
+            })
             start()
         }
-        rail.setBackgroundResource(if (open) R.drawable.bg_rail_open else R.drawable.bg_rail)
+        if (open) rail.setBackgroundResource(R.drawable.bg_rail_open)
         railDim.animate().alpha(if (open) 1f else 0f).setDuration(280).start()
         nav.forEachIndexed { i, item ->
             item.view.findViewById<View>(R.id.navLabel).animate()
                 .alpha(if (open) 1f else 0f).setStartDelay(if (open) 40L + i * 18L else 0L)
                 .setDuration(200).start()
         }
+    }
+
+    private fun setRailWidth(w: Int) {
+        if (rail.layoutParams.width == w) return
+        rail.layoutParams.width = w
+        rail.requestLayout()
     }
 
     private fun isIn(parent: View, v: View?): Boolean {
@@ -440,19 +461,42 @@ class MainActivity : AppCompatActivity(), CardHost {
         markSection()
         rowsAdapter.forgetScroll()
         Rows.forgetPositions()
-        // Show straight away that the press worked, even if the rows take a moment.
-        val ready = synchronized(rowsCache) { rowsCache[s]?.first == cacheKey(s) }
-        if (!ready) {
-            status.visibility = View.VISIBLE
-            status.text = when (s) { Section.MOVIES -> "Loading films…"; Section.SHOWS -> "Loading TV shows…"; else -> "Loading…" }
-        }
         val content = findViewById<View>(R.id.content)
-        content.animate().alpha(0f).setDuration(140).withEndAction {
+        sectionChanging = true
+        handler.removeCallbacks(slowSection)
+        content.animate().alpha(0f).setStartDelay(0).setDuration(120).withEndAction {
+            // The page comes back once its rows are in place (applyRows), so nothing pops in.
+            handler.postDelayed(slowSection, 400)
             render(keepFocus = false)
-            content.translationY = Motion.dp(this, 14f)
-            content.animate().alpha(1f).translationY(0f).setDuration(380).setInterpolator(Motion.settle).start()
         }.start()
         if (s == Section.HOME) loadLiveSports()
+    }
+
+    /** True from choosing a page in the menu until its rows are on screen. */
+    private var sectionChanging = false
+
+    /** Only if a page takes a moment: say so rather than leave the screen empty. */
+    private val slowSection = Runnable {
+        if (!sectionChanging) return@Runnable
+        status.visibility = View.VISIBLE
+        status.text = when (section) { Section.MOVIES -> "Loading films…"; Section.SHOWS -> "Loading TV shows…"; else -> "Loading…" }
+        findViewById<View>(R.id.content).animate().alpha(1f).setDuration(160).start()
+    }
+
+    private fun revealSection() {
+        if (!sectionChanging) return
+        sectionChanging = false
+        handler.removeCallbacks(slowSection)
+        val content = findViewById<View>(R.id.content)
+        content.animate().cancel()
+        content.alpha = 0f
+        content.translationY = Motion.dp(this, 10f)
+        // Two steps on: the rows are laid out and drawn, and the fade has the screen to itself.
+        rowsView.post {
+            rowsView.post {
+                content.animate().alpha(1f).translationY(0f).setDuration(280).setInterpolator(Motion.settle).withLayer().start()
+            }
+        }
     }
 
     private fun render(keepFocus: Boolean) {
@@ -495,6 +539,7 @@ class MainActivity : AppCompatActivity(), CardHost {
                     status.text = if (s == Section.MYLIST) "Nothing in My List yet.\nHold OK on any film or show, or use + My List on its page."
                     else "Nothing here yet"
                 } else status.visibility = View.GONE
+                revealSection()
                 endIntro()
                 upgradeBecauseRows(rows)
                 if (s == Section.HOME && first) prewarm()
@@ -696,15 +741,16 @@ class MainActivity : AppCompatActivity(), CardHost {
         if (heroShowing == t.key) return
         heroShowing = t.key
         Motion.swapText(heroTitle, t.name)
-        heroMatch.visibility = if (match > 0) View.VISIBLE else View.GONE
-        heroMatch.text = "$match% match"
         val bits = ArrayList<String>()
         t.year?.let { bits += it }
         bits += if (t.kind == Kind.MOVIE) "Film" else "Series"
         if (t.genres.isNotEmpty()) bits += t.genres.take(3).joinToString(", ")
         t.rating?.let { bits += "★ %.1f".format(it) }
         CriticPicks.scoreOf(t)?.let { bits += it.line }
-        Motion.swapText(heroMeta, bits.joinToString("   ·   "))
+        Motion.swapText(heroMeta, bits.joinToString("   ·   ")) {
+            heroMatch.visibility = if (match > 0) View.VISIBLE else View.GONE
+            heroMatch.text = "$match% match"
+        }
         Motion.swapText(heroPlot, t.plot ?: "")
         heroScores.removeAllViews()
         if (featured?.title?.key == t.key) heroPlayText.text = playLabel(t)
@@ -737,8 +783,7 @@ class MainActivity : AppCompatActivity(), CardHost {
         heroShowing = "c:" + g.key
         Motion.swapText(heroKicker, "Live channel")
         Motion.swapText(heroTitle, g.name)
-        heroMatch.visibility = View.GONE
-        Motion.swapText(heroMeta, g.badges)
+        Motion.swapText(heroMeta, g.badges) { heroMatch.visibility = View.GONE }
         Motion.swapText(heroPlot, "Press OK to watch. Hold OK to remove it from your channels.")
         heroScores.removeAllViews()
     }
@@ -747,9 +792,8 @@ class MainActivity : AppCompatActivity(), CardHost {
         heroShowing = "g:" + game.id
         Motion.swapText(heroKicker, if (game.state == GameState.LIVE) "Live now  ·  ${game.league.name}" else game.league.name)
         Motion.swapText(heroTitle, game.title)
-        heroMatch.visibility = View.GONE
         val score = if (game.headToHead && game.state != GameState.UPCOMING) "${game.home!!.score ?: "-"} – ${game.away!!.score ?: "-"}   ·   " else ""
-        Motion.swapText(heroMeta, score + game.detail)
+        Motion.swapText(heroMeta, score + game.detail) { heroMatch.visibility = View.GONE }
         Motion.swapText(heroPlot, if (game.broadcasts.isNotEmpty()) "Broadcast on ${game.broadcasts.joinToString(", ")}. Press OK to find it in your channels." else "Press OK to find it in your channels.")
         heroScores.removeAllViews()
     }
