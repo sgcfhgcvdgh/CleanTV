@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="68dp"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:minHeight="68dp" android:paddingTop="8dp" android:paddingBottom="8dp"
     android:layout_marginBottom="6dp" android:background="@drawable/bg_tile"
     android:clickable="true" android:focusable="true" android:gravity="center_vertical"
     android:orientation="horizontal" android:paddingStart="10dp" android:paddingEnd="14dp">
 
     <FrameLayout
-        android:layout_width="72dp" android:layout_height="44dp"
+        android:layout_width="56dp" android:layout_height="40dp"
         android:background="@drawable/bg_logo">
 
         <ImageView
@@ -29,18 +30,12 @@
                 android:layout_marginEnd="6dp" android:text="★"
                 android:textColor="@color/gold" android:textSize="12sp" android:visibility="gone" />
 
+            <!-- The whole name, on as many lines as it needs: never cut short. -->
             <TextView
                 android:id="@+id/name"
                 android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                android:ellipsize="end" android:fontFamily="sans-serif-medium" android:singleLine="true"
-                android:textColor="@color/text" android:textSize="15sp" />
-
-            <TextView
-                android:id="@+id/badges"
-                android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:layout_marginStart="8dp" android:ellipsize="end" android:singleLine="true"
-                android:fontFamily="sans-serif-medium" android:maxWidth="110dp"
-                android:textColor="@color/muted" android:textSize="10sp" />
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/text" android:textSize="16sp" />
         </LinearLayout>
 
         <!-- Shown while the channel is picked up for moving. -->
@@ -71,6 +66,13 @@
                     android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
                     android:ellipsize="end" android:singleLine="true"
                     android:textColor="@color/text" android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/badges"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp" android:ellipsize="end" android:singleLine="true"
+                    android:fontFamily="sans-serif-medium" android:maxWidth="96dp"
+                    android:textColor="@color/muted" android:textSize="10sp" />
             </LinearLayout>
 
             <ProgressBar
