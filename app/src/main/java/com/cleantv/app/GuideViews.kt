@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.text.TextPaint
-import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.View
@@ -50,6 +49,13 @@ class TimelineView(context: Context, attrs: AttributeSet?) : View(context, attrs
     private val muted = shade(R.color.muted)
     private val faint = shade(R.color.faint)
 
+    /** The name, shortened with an ellipsis only if it doesn't fit. */
+    private fun fit(name: String, room: Float): String {
+        if (label.measureText(name) <= room) return name
+        val n = label.breakText(name, true, room - label.measureText("…"), null)
+        return name.take(n).trimEnd() + "…"
+    }
+
     private fun shade(id: Int) = ContextCompat.getColor(context, id)
 
     override fun onAttachedToWindow() {
@@ -68,6 +74,7 @@ class TimelineView(context: Context, attrs: AttributeSet?) : View(context, attrs
             canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, block)
             return
         }
+        val nowX = (now - s.window) * scale
         val chosen = if (active) GuideModel.indexAt(list, s.time) else -1
         val baseline = height / 2f - (label.ascent() + label.descent()) / 2f
         for (i in list.indices) {
@@ -80,6 +87,8 @@ class TimelineView(context: Context, attrs: AttributeSet?) : View(context, attrs
             val airing = c.start <= now && c.end > now
             block.color = if (i == chosen) lit else if (airing) onNow else later
             canvas.drawRoundRect(left, 0f, right, height.toFloat(), radius, radius, block)
+            // The line for now runs behind the names, so they stay readable.
+            if (nowX in left..right) canvas.drawRect(nowX, 0f, nowX + gap, height.toFloat(), line)
             val room = right - left - pad * 2
             if (room < pad * 2) continue
             label.color = when {
@@ -88,12 +97,11 @@ class TimelineView(context: Context, attrs: AttributeSet?) : View(context, attrs
                 airing -> text
                 else -> muted
             }
+            // Nothing to say about time that has already passed.
+            if (c.programme == null && c.end <= now) continue
             val name = c.programme?.title?.ifBlank { null } ?: "No guide information"
-            val shown = TextUtils.ellipsize(name, label, room, TextUtils.TruncateAt.END)
-            canvas.drawText(shown, 0, shown.length, left + pad, baseline, label)
+            canvas.drawText(fit(name, room), left + pad, baseline, label)
         }
-        val x = (now - s.window) * scale
-        if (x >= 0 && x < width) canvas.drawRect(x, 0f, x + gap, height.toFloat(), line)
     }
 }
 
